@@ -41,6 +41,7 @@ FEELINGS = {
 TAKES = 5
 GOOD_ENOUGH = 0.92
 LOUDNESS = 0.09  # every line comes out equally loud; the script's volume words do the rest
+KNEE, CEILING = 0.3, 0.48
 
 
 def words(text):
@@ -64,8 +65,10 @@ def even_loudness(audio):
     level = np.sqrt((audio ** 2).mean())
     if level > 0:
         audio = audio * (LOUDNESS / level)
-    peak = np.abs(audio).max()
-    return audio * (0.97 / peak) if peak > 0.97 else audio
+    # Round off the few sharp peaks. Otherwise they force the whole film to be turned down.
+    size = np.abs(audio)
+    rounded = KNEE + (CEILING - KNEE) * np.tanh((size - KNEE) / (CEILING - KNEE))
+    return np.where(size > KNEE, np.sign(audio) * rounded, audio).astype(np.float32)
 
 
 def score(listener, audio, rate, text):
