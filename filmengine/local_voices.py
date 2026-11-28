@@ -56,10 +56,15 @@ def sample_path(voice, feeling="neutral"):
     return SAMPLES / f"{name}.wav"
 
 
+def has_own_recording(voice, feeling):
+    return sample_path(voice, feeling).stem != voice[len(PREFIX):]
+
+
 def cache_key(voice, text, feeling):
     """Changes if the words, the feeling or the voice's sample recording change."""
     sample = hashlib.sha1(sample_path(voice, feeling).read_bytes()).hexdigest()[:12]
-    return hashlib.sha1(f"{voice}|{sample}|{feeling}|{text}".encode("utf-8")).hexdigest()[:20]
+    own = "|own recording" if has_own_recording(voice, feeling) else ""
+    return hashlib.sha1(f"{voice}|{sample}|{feeling}|{text}{own}".encode("utf-8")).hexdigest()[:20]
 
 
 def speak(jobs, progress):
@@ -68,7 +73,7 @@ def speak(jobs, progress):
     log_file = TTS_CACHE_DIR / "local-errors.txt"
     job_file.write_text(json.dumps([
         {"id": path.stem, "text": text, "sample": str(sample_path(voice, feeling)),
-         "feeling": feeling, "path": str(path)}
+         "feeling": feeling, "own_recording": has_own_recording(voice, feeling), "path": str(path)}
         for text, voice, feeling, path in jobs]), encoding="utf-8")
     texts = {path.stem: text for text, voice, feeling, path in jobs}
     weak = []

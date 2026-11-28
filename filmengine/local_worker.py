@@ -38,6 +38,10 @@ FEELINGS = {
     "angry": {"exaggeration": 0.8, "cfg_weight": 0.4},
     "furious": {"exaggeration": 1.05, "cfg_weight": 0.35},
 }
+# When a voice has its own recording for a feeling, the recording already carries it.
+# Pushing hard on top of that distorts the voice.
+OWN_RECORDING = {"exaggeration": 0.5, "cfg_weight": 0.5}
+OWN_RECORDING_FURIOUS = {"exaggeration": 0.7, "cfg_weight": 0.45}
 TAKES = 5
 GOOD_ENOUGH = 0.92
 LOUDNESS = 0.09  # every line comes out equally loud; the script's volume words do the rest
@@ -98,6 +102,8 @@ def main(job_file):
     # one voice at a time, so each sample is only studied once per feeling
     for job in sorted(jobs, key=lambda j: (j["sample"], j["feeling"])):
         settings = FEELINGS[job["feeling"]]
+        if job.get("own_recording"):
+            settings = OWN_RECORDING_FURIOUS if job["feeling"] == "furious" else OWN_RECORDING
         if (job["sample"], job["feeling"]) != (sample, feeling):
             sample, feeling = job["sample"], job["feeling"]
             model.prepare_conditionals(sample, exaggeration=settings["exaggeration"])
