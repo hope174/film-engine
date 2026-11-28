@@ -84,6 +84,7 @@ echo, big echo, reverb, room, hall, church, cave
 telephone, radio, megaphone, voice chat, teamtalk, announcer, phone speaker, laptop speaker
 robot, ghost, monster, underwater, muffled, far, dream, thought
 distorted, wobble, dry
+near whisper makes a voice breathy and hushed without slowing it or changing its pitch.
 
 behind the door is the same as muffled. on the phone is the same as telephone.
 pa and stadium are the same as announcer. flashback and memory are the same as dream.

@@ -5,6 +5,8 @@ Each effect takes stereo audio and returns stereo audio. Effects with a tail
 """
 
 import numpy as np
+from scipy.linalg import solve_toeplitz
+from scipy.signal import lfilter
 from scipy.signal import butter, fftconvolve, sosfilt
 
 SR = 44100
@@ -151,6 +153,43 @@ def whisper(audio):
     return _peak_match(_filter(audio, "highpass", 120, order=1), audio)
 
 
+def near_whisper(audio, breath=0.55):
+    """Almost a whisper. In each tiny slice, the buzz of the vocal cords is swapped for
+    breath noise shaped the same way as the speech, then some of the real voice is mixed
+    back so it still sounds like the same person. Pitch and speed do not change."""
+    shape = audio.shape
+    voice = audio if audio.ndim == 1 else audio.mean(axis=1)
+    voice = voice.astype(np.float64)
+    size, hop, order = int(SR * 0.025), int(SR * 0.00625), 50
+    window = np.hanning(size)
+    noise = np.random.default_rng(1).standard_normal(len(voice) + size)
+    padded = np.concatenate([voice, np.zeros(size)])
+    airy = np.zeros(len(padded))
+    weight = np.zeros(len(padded))
+    for start in range(0, len(voice), hop):
+        piece = padded[start:start + size] * window
+        energy = np.sqrt((piece ** 2).mean())
+        weight[start:start + size] += window ** 2
+        if energy < 1e-6:
+            continue
+        full = np.correlate(piece, piece, "full")[size - 1:size + order]
+        full[0] *= 1.0001
+        coefficients = solve_toeplitz(full[:-1], -full[1:])
+        breathy = lfilter([1.0], np.concatenate([[1.0], coefficients]), noise[start:start + size])
+        level = np.sqrt((breathy ** 2).mean())
+        if level > 0 and np.isfinite(level):
+            airy[start:start + size] += breathy * (energy / level) * window
+    airy = (airy / np.maximum(weight, 1e-8))[:len(voice)]
+    airy = _filter(airy.astype(np.float32), "highpass", 250, order=2)
+    soft = _filter(voice.astype(np.float32), "lowpass", 5000, order=2)
+    out = breath * airy + (1 - breath) * soft
+    before, after = np.sqrt((voice ** 2).mean()), np.sqrt((out ** 2).mean())
+    if after > 0:
+        out = out * (before / after)
+    out = np.clip(out, -0.98, 0.98).astype(np.float32)
+    return out if len(shape) == 1 else np.repeat(out[:, None], shape[1], axis=1)
+
+
 def thought(audio):
     return reverb(_filter(audio, "highpass", 150), 0.5, 0.2)
 
@@ -235,6 +274,7 @@ EFFECTS = {
     "far": far,
     "dream": dream,
     "whisper": whisper,
+    "near whisper": near_whisper,
     "thought": thought,
     "drive": drive,
     "distorted": lambda a: drive(a, 8.0),
