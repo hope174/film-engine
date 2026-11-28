@@ -153,7 +153,7 @@ def whisper(audio):
     return _peak_match(_filter(audio, "highpass", 120, order=1), audio)
 
 
-def near_whisper(audio, breath=0.55):
+def near_whisper(audio, breath=0.25):
     """Almost a whisper. In each tiny slice, the buzz of the vocal cords is swapped for
     breath noise shaped the same way as the speech, then some of the real voice is mixed
     back so it still sounds like the same person. Pitch and speed do not change."""
