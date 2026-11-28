@@ -69,6 +69,21 @@ def telephone(audio):
     return drive(out, 2.0)
 
 
+def phone_speaker(audio):
+    """A voice played out loud from a phone's tiny speaker: thin, no bass, a nasal peak, slightly crunchy."""
+    out = _filter(_filter(mono(audio), "highpass", 450), "lowpass", 7500, order=2)
+    out = out + 0.5 * _filter(out, "bandpass", [1200, 2800], order=2)
+    return _peak_match(drive(out, 1.5), audio)
+
+
+def laptop_speaker(audio):
+    """A voice played from laptop speakers: small and boxy, a little bass, in a very close room."""
+    out = _filter(_filter(mono(audio), "highpass", 250), "lowpass", 9000, order=2)
+    out = out + 0.4 * _filter(out, "bandpass", [700, 1800], order=2)
+    out = reverb(drive(out, 1.3), 0.25, 0.12)
+    return _peak_match(out, audio)
+
+
 def radio(audio):
     out = _filter(_filter(mono(audio), "highpass", 500), "lowpass", 4500)
     out = drive(out, 2.5)
@@ -113,6 +128,13 @@ def muffled(audio):
     return _peak_match(_filter(audio, "lowpass", 900), audio) * 0.7
 
 
+def congested(audio):
+    """A blocked nose: duller top, a boxy middle and less chest, like someone with a cold."""
+    out = _filter(_filter(audio, "lowpass", 3000, order=2), "highpass", 160, order=2)
+    out = out + 0.7 * _filter(out, "bandpass", [450, 1300], order=2)
+    return _peak_match(out, audio)
+
+
 def far(audio):
     out = _filter(_filter(audio, "lowpass", 2500), "highpass", 250)
     return reverb(out, 1.2, 0.5) * 0.5
@@ -125,7 +147,8 @@ def dream(audio):
 
 
 def whisper(audio):
-    return _peak_match(_filter(audio, "highpass", 900, order=2), audio)
+    """Close and soft. Only the deepest rumble goes; a higher cut sounds like a small speaker."""
+    return _peak_match(_filter(audio, "highpass", 120, order=1), audio)
 
 
 def thought(audio):
@@ -200,12 +223,15 @@ EFFECTS = {
     "cave": lambda a: reverb(echo(a, 0.22, 0.3, 3), 3.0, 0.45),
     "telephone": telephone,
     "radio": radio,
+    "phone speaker": phone_speaker,
+    "laptop speaker": laptop_speaker,
     "megaphone": megaphone,
     "robot": robot,
     "ghost": ghost,
     "monster": monster,
     "underwater": underwater,
     "muffled": muffled,
+    "congested": congested,
     "far": far,
     "dream": dream,
     "whisper": whisper,

@@ -23,8 +23,8 @@ How many seconds of quiet go between spoken lines. The usual gap is half a secon
     Ending: 3
 How many seconds the film carries on after the last line, while the music fades out. The usual ending is 3 seconds.
 
-    Format: mp3
-What kind of file to save. You can use mp3, ogg, wav, or all. You can list more than one, like Format: mp3, ogg
+    Format: ogg
+What kind of file to save. The usual format is ogg, and films are normally left that way. You can also use mp3, wav, or all, or list more than one, like Format: ogg, wav
 
     Scene: The Kitchen
 Marks the start of a scene. It is not spoken. It shows in the timeline file to help you find your place.
@@ -64,7 +64,8 @@ slow, very slow, fast, very fast
 high, very high, low, deep, very low, very deep
 quiet, very quiet, soft, loud, very loud
 whisper, shout, monster, child, old
-sad, excited, nervous, thinking
+sad, excited, nervous, thinking, congested
+congested sounds like a blocked nose from a cold. stuffy means the same.
 
 You can also set exact amounts:
     rate -10%      speaks 10 percent slower. Use + for faster.
@@ -78,7 +79,7 @@ EFFECTS
 
 These work on voices and on sounds:
 echo, big echo, reverb, room, hall, church, cave
-telephone, radio, megaphone, voice chat, teamtalk, announcer
+telephone, radio, megaphone, voice chat, teamtalk, announcer, phone speaker, laptop speaker
 robot, ghost, monster, underwater, muffled, far, dream, thought
 distorted, wobble, dry
 

@@ -15,6 +15,9 @@ with `& .\filmengine\run.bat`. In cmd, use `filmengine\run.bat`. From a POSIX sh
 1. Create the folder: `filmengine\run.bat new <film name>`. This makes `films/<film-name>/` with
    a starter `script.txt` and a `sounds/` folder. Never pass `--open`. It opens Notepad on the
    user's screen. You can also create `films/<film-name>/script.txt` yourself.
+   The folder name must always be the film's real title in lowercase with hyphens (the
+   `Title:` "Let Him Sleep" lives in `films/let-him-sleep/`). Decide the title first and use it
+   as the film name. If the title changes later, rename the folder to match.
 2. Write `script.txt`. `Syntax.txt` shows every kind of line with right and wrong examples;
    read it first. `Script guide.txt` explains each option in more detail.
 3. Check it: `filmengine\run.bat check <film-name>`. Repeat until it reports no problems. Exit code 0
@@ -22,7 +25,7 @@ with `& .\filmengine\run.bat`. In cmd, use `filmengine\run.bat`. From a POSIX sh
    2 means an engine bug (details in `.cache/last-error.txt`; report it, don't work around it).
 4. Make it: `filmengine\run.bat make <film-name>`. Never pass `--play` or `--ask-play`. They play
    audio on the user's speakers or wait for keyboard input. The film is written to
-   `films/<film-name>/output/<Title>.mp3`.
+   `films/<film-name>/output/<Title>.ogg`. Films are always OGG: never add a `Format:` line.
 5. Verify: you can't listen to the film, so read `output/<Title> - timeline.txt`. It lists the
    time of every line and sound. Check the order and the gaps, and that the total length is
    sensible. Don't commit films: `films/` is ignored on purpose, because the repository is
@@ -34,12 +37,17 @@ with `& .\filmengine\run.bat`. In cmd, use `filmengine\run.bat`. From a POSIX sh
   accepts, plus the built-in sound names. Words outside this list are errors.
 - `filmengine\run.bat voices [british female | american male | en-AU | all]` lists voices.
 - `filmengine\run.bat sounds` lists built-in sounds and the files in the shared `sounds/` folder.
-  Sound files can also be in `films/<film>/sounds/` or a folder listed in `sound-folders.txt`.
-  Never name a sound file that doesn't exist. Use a built-in sound, or tell the user which
-  sound files they would need to add.
+- **Never synthesize sounds for a film.** Sound effects and ambiences must be files from the
+  shared `sounds/` folder. Never use a built-in sound, generate audio with code, or build new
+  effect files. If no file there fits, leave the sound out and tell the user which moment needs
+  one, so they can find it. If a name has no matching file, the engine silently plays a built-in
+  sound of that name and `check` still passes, so confirm every name matches a real file.
 - Don't use `try`. It plays audio aloud.
 - Don't open `Film Maker.bat` or `filmengine.app`. That is the window for people, and it takes
   keyboard focus from the user. Use the commands above instead.
+
+If `films/Voices.md` exists, read it before casting. It lists the voices the user has chosen for
+their regular characters; use those cast lines exactly, and update the file if a voice changes.
 
 These English voices are known to exist and sound distinct. Use the short name in the cast:
 - American men: Andrew, Brian, Guy, Christopher, Eric, Roger, Steffan.
@@ -58,6 +66,11 @@ These English voices are known to exist and sound distinct. Use the short name i
 - Short spoken lines sound more natural than long ones. Split long speeches into several lines.
 - Start each scene with `Scene: <name>` and an `[ambience: ...]` that sets the place. Stop or replace
   the ambience when the place changes.
+- Whenever a screen reader or text to speech voice reads something aloud from a device, make it sound
+  like it comes out of that device's speaker: add `phone speaker` for a phone and `laptop speaker`
+  for a laptop or computer. For a character who always speaks this way, put it in the cast line,
+  such as `Sam = Brian, phone speaker`. This is not the `telephone` effect, which is for
+  a phone call. It applies to every film.
 - Keep music quiet: about `volume 40` for music under speech. Music ducks under speech by itself.
 - Use `nowait` on a sound that should happen while someone is talking, such as thunder under a
   line. Leave it out when the story should wait for the sound, such as a knock before someone answers.

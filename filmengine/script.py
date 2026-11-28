@@ -50,6 +50,7 @@ SPEECH_STYLES = {
     "sad": {"rate": -15, "pitch": -8, "gain": 0.8},
     "excited": {"rate": 15, "pitch": 10, "gain": 1.2},
     "nervous": {"rate": 10, "pitch": 6},
+    "congested": {"rate": -5, "pitch": -4, "effects": ["congested"]},
 }
 
 SYNONYMS = {
@@ -62,8 +63,13 @@ SYNONYMS = {
     "thought": "thinking", "thinks": "thinking", "inner voice": "thinking",
     "on the phone": "telephone", "phone": "telephone",
     "on the radio": "radio",
+    "phone screen reader": "phone speaker", "through the phone speaker": "phone speaker",
+    "mobile speaker": "phone speaker", "from the phone": "phone speaker",
+    "computer speaker": "laptop speaker", "computer speakers": "laptop speaker",
+    "laptop speakers": "laptop speaker", "from the laptop": "laptop speaker",
     "distant": "far", "far away": "far", "in the distance": "far",
     "through a wall": "muffled", "behind door": "muffled",
+    "stuffy": "congested", "blocked nose": "congested", "with a cold": "congested",
     "flashback": "dream", "memory": "dream", "dreaming": "dream",
     "robotic": "robot", "ghostly": "ghost", "cavern": "cave",
     "middle": "center", "centre": "center",
@@ -307,7 +313,7 @@ class Script:
     events: list
     gap: float = 0.5
     ending: float = 3.0
-    formats: list = field(default_factory=lambda: ["mp3"])
+    formats: list = field(default_factory=lambda: ["ogg"])
 
 
 CAST_LINE = re.compile(r"^([^:=\[\]()]{1,40}?)\s*=\s*(.+)$")
