@@ -24,8 +24,14 @@ WORKER = Path(__file__).with_name("local_worker.py")
 WEAK = 0.75  # below this, tell the user to listen to the line
 
 
+FEELING_ENDINGS = ("-neutral", "-tender", "-cold", "-angry", "-furious")
+
+
 def names():
-    return sorted(p.stem for p in SAMPLES.glob("*.wav")) if SAMPLES.is_dir() else []
+    """Every voice. Files such as sam-angry.wav belong to the voice sam."""
+    stems = {p.stem for p in SAMPLES.glob("*.wav")} if SAMPLES.is_dir() else set()
+    return sorted(s for s in stems
+                  if not any(s.endswith(e) and s[:-len(e)] in stems for e in FEELING_ENDINGS))
 
 
 def resolve(name):
@@ -39,13 +45,20 @@ def resolve(name):
     raise FilmError(f'There is no local voice called "{name}". The local voices are: {have}.')
 
 
-def sample_path(voice):
-    return SAMPLES / f"{voice[len(PREFIX):]}.wav"
+def sample_path(voice, feeling="neutral"):
+    """The recording to copy: the one for this feeling if there is one, else the usual one.
+    Furious uses the angry recording if it has none of its own."""
+    name = voice[len(PREFIX):]
+    for mood in [feeling] + (["angry"] if feeling == "furious" else []):
+        path = SAMPLES / f"{name}-{mood}.wav"
+        if path.is_file():
+            return path
+    return SAMPLES / f"{name}.wav"
 
 
 def cache_key(voice, text, feeling):
     """Changes if the words, the feeling or the voice's sample recording change."""
-    sample = hashlib.sha1(sample_path(voice).read_bytes()).hexdigest()[:12]
+    sample = hashlib.sha1(sample_path(voice, feeling).read_bytes()).hexdigest()[:12]
     return hashlib.sha1(f"{voice}|{sample}|{feeling}|{text}".encode("utf-8")).hexdigest()[:20]
 
 
@@ -54,7 +67,7 @@ def speak(jobs, progress):
     job_file = TTS_CACHE_DIR / "local-jobs.json"
     log_file = TTS_CACHE_DIR / "local-errors.txt"
     job_file.write_text(json.dumps([
-        {"id": path.stem, "text": text, "sample": str(sample_path(voice)),
+        {"id": path.stem, "text": text, "sample": str(sample_path(voice, feeling)),
          "feeling": feeling, "path": str(path)}
         for text, voice, feeling, path in jobs]), encoding="utf-8")
     texts = {path.stem: text for text, voice, feeling, path in jobs}

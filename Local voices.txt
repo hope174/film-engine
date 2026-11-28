@@ -34,6 +34,15 @@ no music or noise. Save it as a .wav file in the voices folder, for example
 The file name is the voice's name. Only copy a real person's voice if that
 person has agreed to it.
 
+A voice can also have a different recording for each feeling, which sounds
+more real than the feeling setting alone. Put them beside the main recording:
+    sam.wav           the usual recording, always needed
+    sam-tender.wav    used for tender lines
+    sam-cold.wav      used for cold lines
+    sam-angry.wav     used for angry lines, and furious ones
+    sam-furious.wav   used for furious lines, if you want a separate one
+Only about the first 10 seconds of a recording are used.
+
 
 SETTING UP A NEW COMPUTER
 
