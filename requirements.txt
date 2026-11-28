@@ -4,3 +4,4 @@ numpy>=1.26
 scipy>=1.11
 soundfile>=0.12
 wxPython>=4.2
+# Local voices are optional and have their own list: requirements-local.txt

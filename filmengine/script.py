@@ -51,6 +51,11 @@ SPEECH_STYLES = {
     "excited": {"rate": 15, "pitch": 10, "gain": 1.2},
     "nervous": {"rate": 10, "pitch": 6},
     "congested": {"rate": -5, "pitch": -4, "effects": ["congested"]},
+    # Feelings are acted by local voices only. Other voices ignore them.
+    "tender": {"feeling": "tender"},
+    "cold": {"feeling": "cold"},
+    "angry": {"feeling": "angry"},
+    "furious": {"feeling": "furious"},
 }
 
 SYNONYMS = {
@@ -141,6 +146,7 @@ class Options:
     delay: float = 0.0
     skip: float = 0.0
     length: float | None = None
+    feeling: str | None = None
 
     def combined_with(self, other):
         """Cast options plus line options: numbers add up, effects stack."""
@@ -149,7 +155,7 @@ class Options:
         merged.gain = self.gain * other.gain
         merged.rate = self.rate + other.rate
         merged.pitch = self.pitch + other.pitch
-        for name in ("angle", "distance", "movement"):
+        for name in ("angle", "distance", "movement", "feeling"):
             if getattr(other, name) is None:
                 setattr(merged, name, getattr(self, name))
         return merged
@@ -167,6 +173,7 @@ def _apply_word(opts, word):
         opts.pitch += style.get("pitch", 0)
         opts.gain *= style.get("gain", 1.0)
         opts.effects += style.get("effects", [])
+        opts.feeling = style.get("feeling", opts.feeling)
     elif word in EFFECTS:
         opts.effects.append(word)
     elif word in POSITION_WORDS:

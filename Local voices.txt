@@ -1,0 +1,52 @@
+LOCAL VOICES
+
+Local voices are made on this computer by a free voice model called Chatterbox.
+Your script is not sent to any website, and they can act feelings.
+
+
+USING THEM
+
+In the cast, write Local and then the voice's name:
+    Sam = Local sam
+
+On a line, you can add a feeling in brackets: tender, cold, angry or furious.
+    Sam (tender, quiet): Come here.
+    Sam (furious, loud): Get out!
+
+With no feeling, the line is said normally. Feelings change how a line is said,
+not how loud it is. Use quiet, soft, loud or very loud for that.
+Speed and pitch settings (rate, pitch, slow, high and so on) do nothing to a
+local voice. Effects, positions and volume work as usual.
+
+To see the local voices on this computer, run List voices.
+
+Each line is checked with speech recognition and made again if words are wrong.
+If one still seems wrong, the film maker asks you to listen to it.
+Making a film for the first time with local voices takes much longer than usual.
+Lines that have not changed are saved for next time.
+
+
+ADDING A VOICE
+
+A voice is a clear recording of one person talking, about 10 seconds long, with
+no music or noise. Save it as a .wav file in the voices folder, for example
+    %LOCALAPPDATA%\FilmVoices\voices\sam.wav
+The file name is the voice's name. Only copy a real person's voice if that
+person has agreed to it.
+
+
+SETTING UP A NEW COMPUTER
+
+You need Windows, Python 3.12, and an NVIDIA graphics card with at least 6 GB of
+memory. (Without one it still works, but very slowly.) It downloads several GB.
+In PowerShell, from the film folder:
+
+    py -3.12 -m venv "$env:LOCALAPPDATA\FilmVoices\env"
+    $python = "$env:LOCALAPPDATA\FilmVoices\env\Scripts\python.exe"
+    & $python -m pip install torch==2.6.0 torchaudio==2.6.0 --index-url https://download.pytorch.org/whl/cu124
+    & $python -m pip install -r requirements-local.txt
+
+Then add at least one voice, as above. The first film downloads the voice model
+and the speech recognition model.
+
+To keep the voices somewhere else, set FILM_VOICES_DIR to that folder.

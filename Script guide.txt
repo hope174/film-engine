@@ -66,6 +66,8 @@ quiet, very quiet, soft, loud, very loud
 whisper, shout, monster, child, old
 sad, excited, nervous, thinking, congested
 congested sounds like a blocked nose from a cold. stuffy means the same.
+tender, cold, angry and furious are feelings. Only local voices act them (see "Local voices.txt").
+They change how a line is said, not how loud it is, so add quiet or loud as well if you want that.
 
 You can also set exact amounts:
     rate -10%      speaks 10 percent slower. Use + for faster.

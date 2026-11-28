@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import audio, builtin_sounds, effects, tts, voices
+from . import audio, builtin_sounds, effects, local_voices, tts, voices
 from .audio import SAMPLE_RATE
 from .errors import FilmError, ScriptErrors, ScriptProblem
 from .paths import SHARED_SOUNDS_DIR, SOUND_FOLDERS_FILE
@@ -179,14 +179,16 @@ def render(script, output_base, formats, say=print):
                 recorded[id(event)] = take
                 continue
             opts = script.cast[event.speaker].options.combined_with(event.options)
-            requests[id(event)] = (event.text, cast_voices[event.speaker], opts.rate, opts.pitch)
+            voice = cast_voices[event.speaker]
+            feeling = opts.feeling if voice.startswith(local_voices.PREFIX) else None
+            requests[id(event)] = (event.text, voice, opts.rate, opts.pitch, feeling)
     if recorded:
         say(f"Using {len(recorded)} recorded lines from the voice folder.")
     unique = set(requests.values())
-    new = sum(not tts.cache_path(r[1], r[0], r[2], r[3]).exists() for r in unique)
+    new = sum(not tts.cache_path(r[1], r[0], *r[2:]).exists() for r in unique)
     say(f"Getting voices for {new} new lines. {len(unique) - new} lines are saved from last time.")
     speech = tts.synthesize(list(requests.values()), progress=lambda done, total: say(
-        f"  spoken {done} of {total}") if done % 5 == 0 or done == total else None)
+        f"  spoken {done} of {total}") if done % 5 == 0 or done == total else None, warn=say)
 
     # 2. Lay everything out on a timeline.
     placed = []

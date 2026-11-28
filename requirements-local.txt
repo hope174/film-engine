@@ -1,0 +1,6 @@
+# For local voices only. These go in their own Python environment: see "Local voices.txt".
+# Install torch first, from the NVIDIA package list.
+torch==2.6.0
+torchaudio==2.6.0
+chatterbox-tts==0.1.7
+faster-whisper==1.2.1

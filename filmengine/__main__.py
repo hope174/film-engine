@@ -66,9 +66,11 @@ def cmd_new(args):
 
 
 def cmd_voices(args):
-    from . import voices
+    from . import local_voices, voices
 
     words = " ".join(args.words).lower()
+    if local_voices.names():
+        print("Local voices on this computer: " + ", ".join(f"Local {n}" for n in local_voices.names()) + "\n")
     all_v = voices.all_voices(refresh=args.refresh)
     chosen = all_v
     if "all" not in words.split():

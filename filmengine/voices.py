@@ -7,6 +7,7 @@ import subprocess
 
 import edge_tts
 
+from . import local_voices
 from .audio import NO_WINDOW
 from .errors import FilmError
 from .paths import CACHE_DIR
@@ -38,8 +39,9 @@ def all_voices(refresh=False):
 
 def short_name(full):
     """en-GB-RyanNeural -> Ryan ; en-US-AndrewMultilingualNeural -> AndrewMultilingual"""
-    if full.startswith(SAPI_PREFIX):
-        return full[len(SAPI_PREFIX):]
+    for prefix in (SAPI_PREFIX, local_voices.PREFIX):
+        if full.startswith(prefix):
+            return full[len(prefix):]
     return full.split("-")[-1].removesuffix("Neural")
 
 
@@ -75,6 +77,8 @@ def _find_sapi(wanted):
 def resolve(voice):
     """Turn what the script wrote into a real voice name. Raises FilmError with suggestions."""
     wanted = voice.strip()
+    if wanted.lower().startswith(("local ", local_voices.PREFIX)):
+        return local_voices.resolve(wanted[6:])
     if wanted.lower().startswith(("sapi", "microsoft ", "windows ")):
         found = _find_sapi(wanted.lower().removeprefix("windows "))
         if found:

@@ -36,6 +36,8 @@ with `& .\filmengine\run.bat`. In cmd, use `filmengine\run.bat`. From a POSIX sh
 - `filmengine\run.bat words` prints every style, effect, position and option word the parser
   accepts, plus the built-in sound names. Words outside this list are errors.
 - `filmengine\run.bat voices [british female | american male | en-AU | all]` lists voices.
+- Voices written `Local <name>` run on this computer and can act the feelings `tender`, `cold`,
+  `angry` and `furious`. Read `Local voices.txt`. `voices` lists the ones installed.
 - `filmengine\run.bat sounds` lists built-in sounds and the files in the shared `sounds/` folder.
 - **Never synthesize sounds for a film.** Sound effects and ambiences must be files from the
   shared `sounds/` folder. Never use a built-in sound, generate audio with code, or build new

@@ -101,7 +101,7 @@ def voice_sample(voice, text="", style=""):
         opts = parse_options(style)
     except OptionError as e:
         raise FilmError(str(e))
-    request = (text, full, opts.rate, opts.pitch)
+    request = (text, full, opts.rate, opts.pitch, opts.feeling)
     clip = effects.apply(audio.load(tts.synthesize([request])[request]), opts.effects)
     clip = effects.position(clip, opts.angle, opts.distance, opts.movement) * opts.gain
     return audio.save(clip, CACHE_DIR / "try-a-voice.mp3")
