@@ -1,6 +1,8 @@
 """Command line for the film engine. The .bat files in the films folder call this.
 
     python -m filmengine make <film>        make the audio file for a film
+    python -m filmengine make <film> --scene kitchen    make only one scene, by name or number
+    python -m filmengine make <film> --lines 40 60      make only some lines of the script
     python -m filmengine check <film>       look for mistakes without making anything
     python -m filmengine where <film> [line]  say where everyone is after a line of the script
     python -m filmengine sound-check        see if 3D sound works on this computer
@@ -32,14 +34,21 @@ def cmd_make(args):
     path = find_script(args.film)
     print(f"Reading {path.parent.name}/{path.name}")
     started = time.time()
-    written, length = make_film(path, wav=args.wav)
+    part = None
+    if args.scene or args.lines:
+        from .render import Part
+        part = Part(scene=args.scene, lines=tuple(args.lines) if args.lines else None)
+    written, length = make_film(path, wav=args.wav, part=part)
     minutes, seconds = divmod(int(round(length)), 60)
     print()
-    print(f"Done. The film is {minutes} minutes {seconds} seconds long.")
+    print(f"Done. {'This part' if part else 'The film'} is {minutes} minutes {seconds} seconds long.")
     for file in written:
         print(f"Saved as: {file}")
-    print(f"A list of what happens when is in: output/{written[0].stem} - timeline.txt")
-    print("Every line with its id is in lines.txt, next to the script.")
+    if part:
+        print("The finished film was left as it was.")
+    else:
+        print(f"A list of what happens when is in: output/{written[0].stem} - timeline.txt")
+        print("Every line with its id is in lines.txt, next to the script.")
     print(f"(That took {time.time() - started:.0f} seconds.)")
     if args.play:
         os.startfile(written[0])
@@ -222,6 +231,8 @@ def main(argv=None):
     p = sub.add_parser("make", help="make the audio file for a film")
     p.add_argument("film", nargs="?")
     p.add_argument("--wav", action="store_true", help="save as WAV instead of MP3")
+    p.add_argument("--scene", help="make only this scene: its name, or its number")
+    p.add_argument("--lines", nargs=2, type=int, metavar=("FIRST", "LAST"), help="make only these lines of the script")
     p.add_argument("--play", action="store_true", help="play it when done")
     p.add_argument("--ask-play", action="store_true", help="ask whether to play it when done")
     p.set_defaults(func=cmd_make)

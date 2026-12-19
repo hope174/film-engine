@@ -17,4 +17,5 @@ SOUND_FOLDERS_FILE = ROOT / "sound-folders.txt"
 EARS_FILE = ROOT / "ears.txt"   # the head chosen on this computer, made by the ears command
 CACHE_DIR = ROOT / ".cache"
 TTS_CACHE_DIR = CACHE_DIR / "speech"
+GAINS_FILE = CACHE_DIR / "film-gains.json"
 TEMPLATE = ENGINE_DIR / "template_script.txt"

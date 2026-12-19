@@ -718,6 +718,8 @@ class FilmMaker(wx.Frame):
         ])
         menu("Fil&m", [
             ("&Make film\tF5", "Make the audio file for this film", self.on_make, True),
+            ("Make just this &scene\tShift+F5", "Make only the scene you are in, to hear a change quickly",
+             self.on_make_scene, True),
             ("&Check script\tF7", "Look for mistakes without making the film", self.on_check, True),
             ("&Play film\tF9", "Listen to the finished film", self.on_play),
             None,
@@ -943,12 +945,22 @@ class FilmMaker(wx.Frame):
 
     # ---------- making, checking, playing
 
+    def on_make_scene(self, event):
+        from .render import Part
+        self.make(Part(at_line=self.current_line()[0] + 1))
+
     def on_make(self, event):
+        self.make()
+
+    def make(self, part=None):
         if self.busy or not self.need_film():
             return
         self.save()
         name = self.script_path.parent.name
-        self.say(f"Making {name}. This can take a minute. You can keep working while you wait.")
+        if part:
+            self.say(f"Making only the scene you are in, from {name}.")
+        else:
+            self.say(f"Making {name}. This can take a minute. You can keep working while you wait.")
         path = self.script_path
         self.warnings = []
 
@@ -957,18 +969,20 @@ class FilmMaker(wx.Frame):
                 self.warnings.append(text)
             self.say(text)
 
-        self.run_in_background(lambda: films.make_film(path, say=say), self.made)
+        self.run_in_background(lambda: films.make_film(path, say=say, part=part),
+                               lambda result, error: self.made(result, error, part))
 
-    def made(self, result, error):
+    def made(self, result, error, part=None):
+        what = "scene" if part else "film"
         if error:
-            self.say("The film was not made. See the problems.")
-            self.show_problems(error, "The film was not made")
+            self.say(f"The {what} was not made. See the problems.")
+            self.show_problems(error, f"The {what} was not made")
             return
         written, seconds = result
-        self.say(f"Done. The film is {length_words(seconds)} long. Saved as {written[0].name}.")
+        self.say(f"Done. The {what} is {length_words(seconds)} long. Saved as {written[0].name}.")
         warnings = "".join(w + "\n\n" for w in self.warnings)
-        answer = wx.MessageBox(f"The film is ready. It is {length_words(seconds)} long.\n\n{warnings}"
-                               "Do you want to listen to it now?", "Film made",
+        answer = wx.MessageBox(f"The {what} is ready. It is {length_words(seconds)} long.\n\n{warnings}"
+                               "Do you want to listen to it now?", f"{what.title()} made",
                                wx.YES_NO | wx.ICON_INFORMATION, self)
         if answer == wx.YES:
             os.startfile(written[0])
@@ -1323,6 +1337,7 @@ class FilmMaker(wx.Frame):
             "Control N: new film.",
             "Control S: save the script.",
             "F5: make the film.",
+            "Shift F5: make just the scene you are in.",
             "F7: check the script for mistakes.",
             "F9: play the finished film.",
             "Control K: add a character to the cast.",

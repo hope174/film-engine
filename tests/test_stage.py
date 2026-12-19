@@ -13,9 +13,14 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from filmengine import audio, effects, render, stage
+from filmengine import audio, effects, pieces, render, stage
 from filmengine.errors import ScriptErrors
 from filmengine.script import Cue, Line, Sound, parse_script
+
+# Nothing the tests make is kept on this computer.
+_kept = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+pieces.FOLDER = Path(_kept.name) / "pieces"
+render.GAINS_FILE = Path(_kept.name) / "gains.json"
 
 CAST = "Mara = Microsoft Zira\nKeeper = Microsoft David\n"
 HOME = """[place: Kitchen]
@@ -224,18 +229,21 @@ class Sound3(unittest.TestCase):
 class WholeFilm(ScriptCase):
     """Makes a short film with stand-in speech, so no voices are needed."""
 
-    def make(self, text, said=None, **files):
+    def make(self, text, said=None, part=None, **files):
         script = self.read(text, **files)
         speech = self.folder / "speech.wav"
         audio.save(effects.tremolo(np.full((44100, 2), 0.2, dtype=np.float32)), speech)
-        mixes = []
+        mixes, self.saved = [], []
         with mock.patch.multiple(
                 render.tts, synthesize=lambda requests, **k: {r: speech for r in requests},
                 cache_path=lambda *a: speech), \
                 mock.patch.object(render.voices, "resolve", lambda v: v), \
-                mock.patch.object(render.audio, "save", lambda mix, path, title=None: mixes.append(mix.copy()) or path):
-            self.length = render.render(script, self.folder / "out", ["wav"], say=(said if said is not None else []).append)[1]
-        self.timeline = (self.folder / "out - timeline.txt").read_text(encoding="utf-8")
+                mock.patch.object(render.audio, "save", lambda mix, path, title=None, chapters=(): mixes.append(mix.copy())
+                                  or self.saved.append((path, list(chapters))) or path):
+            self.length = render.render(script, self.folder / "out", ["wav"], say=(said if said is not None else []).append,
+                                        part=part)[1]
+        if not part:
+            self.timeline = (self.folder / "out - timeline.txt").read_text(encoding="utf-8")
         self.assertTrue(np.isfinite(mixes[0]).all())
         return mixes[0]
 

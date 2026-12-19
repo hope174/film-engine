@@ -276,6 +276,20 @@ The older words echo, reverb, room, hall, church and cave still work on single l
 where anyone is. This sounds more real.
 
 
+SCENES, CHAPTERS AND QUICK CHANGES
+
+    Scene: The Kitchen
+Each scene is a chapter in the finished film, so a player that knows about chapters, such as VLC, can jump
+from scene to scene. Many players, the Windows one among them, play the film but don't show its chapters.
+
+To hear a change without making the whole film, make only the scene it is in. In Film Maker, put the cursor
+anywhere in the scene and press Shift F5. Or use a command, with the scene's name or number:
+    filmengine\run.bat make my-film --scene kitchen
+    filmengine\run.bat make my-film --lines 40 60
+It is saved in output, in a folder called parts, and the finished film is left alone. The mix check is only done
+for a whole film, so make that at the end.
+
+
 HOW LOUD A FILM IS
 
 You don't need to set this. Every film is made so its voices are as loud as in every other film. If

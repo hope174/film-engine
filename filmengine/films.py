@@ -68,15 +68,16 @@ def create_film(name):
     return script
 
 
-def make_film(script_path, say=print, wav=False):
-    """Read and make a film. Returns (written files, length in seconds)."""
+def make_film(script_path, say=print, wav=False, part=None):
+    """Read and make a film. Returns (written files, length in seconds). part is a render.Part, to make only
+    some of it. That goes in output/parts and leaves the finished film alone."""
     from . import render
     from .script import parse_script
 
     script = parse_script(script_path)
     formats = ["wav"] if wav else script.formats
     base = Path(script_path).parent / "output" / render.safe_filename(script.title)
-    return render.render(script, base, formats, say=say)
+    return render.render(script, base, formats, say=say, part=part)
 
 
 def check_film(script_path):

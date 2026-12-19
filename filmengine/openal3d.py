@@ -22,7 +22,7 @@ from ctypes import POINTER, byref, c_char_p, c_float, c_int, c_uint, c_void_p
 
 import numpy as np
 
-from . import effects
+from . import effects, pieces
 from .audio import NO_WINDOW, SAMPLE_RATE
 from .paths import EARS_FILE, ENGINE_DIR, ROOT
 
@@ -36,6 +36,7 @@ TAIL = 2048                     # silence drawn after each sound, so nothing is 
 CLEAN_ANGLE, FULL_ANGLE = 5, 20   # straight ahead stays untouched; by the second angle it is all 3D
 BEHIND = 0.65                   # how much duller things are behind you, as ears alone mix up front and back
 TEST_SECONDS = 30
+STRETCH, RUN_UP = 1000, 25      # blocks: long sounds are drawn in stretches, each with a run-up to settle in
 
 ALC_FREQUENCY, ALC_FORMAT_CHANNELS, ALC_FORMAT_TYPE = 0x1007, 0x1990, 0x1991
 ALC_STEREO, ALC_FLOAT = 0x1501, 0x1406
@@ -313,7 +314,9 @@ class Placer:
     def room(self, mono, angle, up, room):
         """How a room answers a sound made in it, with its tail, or None where there is no reverb."""
         up = np.full(len(angle), float(up or 0.0)) if np.ndim(up) == 0 else np.asarray(up, dtype=float)
-        return self.ears.room(mono, np.asarray(angle, dtype=float), up, room)
+        angle = np.asarray(angle, dtype=float)
+        return pieces.keep(pieces.fingerprint("room", self.ears.head, mono, angle, up, room),
+                           lambda: self.ears.room(mono, angle, up, room))
 
     def position(self, audio, angle=None, distance=None, movement=None, up=None):
         if angle is None and distance is None and movement is None and up is None:
@@ -359,15 +362,38 @@ class Placer:
         return effects.from_afar(audio, angle, distance, behind=BEHIND)
 
     def _draw_sized(self, audio, angle, distance, up, size=None, away=None):
+        """Draw a sound, or find it already drawn. A long one, such as a fridge through a whole scene, is done in
+        stretches, so changing one moment of a film doesn't mean drawing all of it again."""
+        angle, distance = np.asarray(angle, dtype=float), np.asarray(distance, dtype=float)
+        up = np.full(len(angle), float(up or 0.0)) if np.ndim(up) == 0 else np.asarray(up, dtype=float)
+
+        def drawn(*parts):
+            return pieces.keep(pieces.fingerprint("drawn", self.ears.head, size, away, *parts),
+                               lambda: self._draw_piece(*parts, size, away))
+
+        n = len(audio)
+        if away is not None or n < 2 * STRETCH * BLOCK:
+            return drawn(audio, angle, distance, up)
+        blocks = -(-n // BLOCK)
+        times, given = np.arange(blocks + 1) * BLOCK, np.linspace(0, n, len(angle))
+        angle, distance, up = (np.interp(times, given, values) for values in (angle, distance, up))
+        out = np.empty((n, 2), dtype=np.float32)
+        for first in range(0, blocks, STRETCH):
+            begin, last = max(0, first - RUN_UP), min(blocks, first + STRETCH)
+            end = min(blocks, last + 2)
+            piece = drawn(audio[begin * BLOCK:end * BLOCK], *(v[begin:end + 1] for v in (angle, distance, up)))
+            here = slice(first * BLOCK, min(n, last * BLOCK))
+            out[here] = piece[(first - begin) * BLOCK:][:here.stop - here.start]
+        return out
+
+    def _draw_piece(self, audio, angle, distance, up, size=None, away=None):
         if size:
             # A big sound keeps its two channels apart, each filling its own half of the space.
-            ups = np.full(len(angle), up or 0.0) if np.ndim(up) == 0 else up
             halves = [self.ears.draw(self._mono(audio[:, [ear, ear]], angle, distance, away),
-                                     np.asarray(angle, dtype=float) + side * size / 4, ups, away, size / 2)
+                                     np.asarray(angle, dtype=float) + side * size / 4, up, away, size / 2)
                       for ear, side in ((0, -1), (1, 1))]
             return ((halves[0] + halves[1]) / 2).astype(np.float32)
         mono = self._mono(audio, angle, distance, away)
-        up = np.full(len(angle), float(up or 0.0)) if np.ndim(up) == 0 else np.asarray(up, dtype=float)
         turned = np.abs((np.asarray(angle) + 180) % 360 - 180)
         if away is not None and np.any(away):
             return self.ears.draw(mono, np.asarray(angle, dtype=float), up, away)  # its pitch is changing throughout

@@ -72,12 +72,15 @@ def _peaks(audio):
     """The highest point in each step, counting the peaks between samples."""
     count = -(-len(audio) // BLOCK)
     out = np.zeros(count)
-    piece, margin = 5000, 1    # in steps: long films are done a piece at a time to save memory
+    piece, margin = 250, 1    # in steps: done a piece at a time, as most are far too quiet to need a closer look
     for at in range(0, count, piece):
         begin = max(0, at - margin)
         part = audio[begin * BLOCK:(at + piece + margin) * BLOCK]
         part = np.pad(part, ((0, -len(part) % BLOCK), (0, 0)))
-        fine = np.maximum(np.abs(part).max(axis=1), 0)
+        fine = np.abs(part).max(axis=1)
+        if fine.max() < CEILING / 2:
+            out[at:at + piece] = fine.reshape(-1, BLOCK).max(axis=1)[at - begin:][:min(piece, count - at)]
+            continue
         between = np.abs(resample_poly(part, 4, 1, axis=0)).max(axis=1).reshape(-1, 4).max(axis=1)
         steps = np.maximum(fine, between).reshape(-1, BLOCK).max(axis=1)[at - begin:][:piece]
         out[at:at + len(steps)] = steps[:count - at]

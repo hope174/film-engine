@@ -109,6 +109,16 @@ distance 1. `render._answers` adds it as extra `Placed` sounds of kind `room`, s
 film with no reverb is the same as before. A place's reverb surrounds a listener who is in it, and is folded to
 mono and placed at the doorway for one who isn't. Beds (music, ambience, emitters) get none.
 
+### Saved pieces, parts and chapters
+
+`pieces.py` keeps finished pieces in `%LOCALAPPDATA%\FilmEngine\pieces` (not in `.cache`, which OneDrive may copy), under a hash of
+their inputs and of the code that made them, so nothing needs clearing by hand. The least recently used go after 5 GB. Kept are
+drawn sounds, reverbs, and sound files that are slow to open. `Placer._draw_sized` draws long sounds in stretches of 10 seconds,
+with a short run-up, so an edit only redraws the stretches where something moved.
+
+`make --scene` and `make --lines` (a `render.Part`) lay out the whole film, then place and mix only what is heard in that stretch. It uses
+the gain of the last whole film (`.cache/film-gains.json`), so it is as loud as it will be there. Scenes become chapters through ffmpeg.
+
 ## Git
 
 `films/` is ignored: the repository is public and the films are private, so they stay on this

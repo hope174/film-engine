@@ -7,6 +7,8 @@ at SAMPLE_RATE, with values roughly between -1 and 1.
 import os
 import shutil
 import subprocess
+import tempfile
+import time
 from pathlib import Path
 
 import miniaudio
@@ -16,6 +18,7 @@ import soundfile
 from .errors import FilmError
 
 SAMPLE_RATE = 44100
+SLOW_SECONDS = 0.25   # a sound file that takes longer than this to open is kept ready opened
 # Stops ffmpeg and PowerShell flashing a black window when run from Film Maker.
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 AUDIO_EXTENSIONS = {".wav", ".mp3", ".ogg", ".flac", ".m4a", ".aac", ".opus", ".wma", ".aif", ".aiff"}
@@ -45,8 +48,25 @@ def seconds(audio):
 
 
 def load(path):
-    """Read any common audio file as stereo float32 at SAMPLE_RATE."""
+    """Read any common audio file as stereo float32 at SAMPLE_RATE. One that is slow to open is kept ready opened."""
+    from . import pieces
+
     path = Path(path)
+    try:
+        about = path.stat()
+    except OSError:
+        return _open(path)
+    key = pieces.fingerprint("file", str(path.resolve()), about.st_mtime_ns, about.st_size)
+    opened = pieces.find(key)
+    if opened is None:
+        started = time.perf_counter()
+        opened = _open(path)
+        if time.perf_counter() - started > SLOW_SECONDS:
+            pieces.save(key, opened)
+    return opened
+
+
+def _open(path):
     try:
         decoded = miniaudio.decode_file(
             str(path), output_format=miniaudio.SampleFormat.FLOAT32,
@@ -70,8 +90,31 @@ def load(path):
     return np.frombuffer(result.stdout, dtype=np.float32).reshape(-1, 2).copy()
 
 
-def save(audio, path, title=None):
-    """Save as .wav, .ogg or .mp3 (mp3 needs ffmpeg). Returns the path actually written."""
+def _chapter_tags(chapters):
+    """Chapters as OGG files hold them. ffmpeg reads these but doesn't write them by itself."""
+    out = []
+    for i, (start, name) in enumerate(chapters, 1):
+        ms = round(start * 1000)
+        clock = f"{ms // 3600000:02d}:{ms // 60000 % 60:02d}:{ms // 1000 % 60:02d}.{ms % 1000:03d}"
+        out += ["-metadata", f"CHAPTER{i:03d}={clock}", "-metadata", f"CHAPTER{i:03d}NAME={' '.join(name.split())}"]
+    return out
+
+
+def _chapter_file(title, chapters, length):
+    """What ffmpeg needs to be told to put chapters in a file. chapters is [(when it starts, name)]."""
+    def plain(text):
+        return "".join("\\" + c if c in "=;#\\" else c for c in " ".join(text.split()))
+
+    out = [";FFMETADATA1"] + ([f"title={plain(title)}"] if title else [])
+    ends = [start for start, _ in chapters[1:]] + [length]
+    for (start, name), end in zip(chapters, ends):
+        out += ["[CHAPTER]", "TIMEBASE=1/1000", f"START={round(start * 1000)}", f"END={round(end * 1000)}", f"title={plain(name)}"]
+    return "\n".join(out) + "\n"
+
+
+def save(audio, path, title=None, chapters=()):
+    """Save as .wav, .ogg or .mp3 (mp3 needs ffmpeg). Returns the path actually written. chapters, as [(seconds, name)],
+    need ffmpeg too, and a WAV can't have any."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     audio = np.clip(audio, -1.0, 1.0).astype(np.float32)
@@ -80,10 +123,15 @@ def save(audio, path, title=None):
         ffmpeg = find_ffmpeg()
         if ffmpeg:
             command = [ffmpeg, "-y", "-v", "error", "-f", "f32le", "-ar", str(SAMPLE_RATE), "-ac", "2", "-i", "-"]
-            if title:
-                command += ["-metadata", f"title={title}"]
-            command += (["-b:a", "192k"] if suffix == ".mp3" else ["-c:a", "libvorbis", "-q:a", "6"]) + [str(path)]
-            result = subprocess.run(command, input=audio.tobytes(), capture_output=True, creationflags=NO_WINDOW)
+            with tempfile.TemporaryDirectory() as folder:
+                if chapters and suffix == ".mp3":
+                    notes = Path(folder) / "chapters.txt"
+                    notes.write_text(_chapter_file(title, list(chapters), seconds(audio)), encoding="utf-8")
+                    command += ["-i", str(notes), "-map", "0:a", "-map_metadata", "1", "-map_chapters", "1"]
+                else:
+                    command += (["-metadata", f"title={title}"] if title else []) + _chapter_tags(chapters)
+                command += (["-b:a", "192k"] if suffix == ".mp3" else ["-c:a", "libvorbis", "-q:a", "6"]) + [str(path)]
+                result = subprocess.run(command, input=audio.tobytes(), capture_output=True, creationflags=NO_WINDOW)
             if result.returncode == 0:
                 return path
         # No ffmpeg: libsndfile can write both. Its encoders crash on big writes, so feed it small pieces.

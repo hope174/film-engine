@@ -1,6 +1,7 @@
 """Turns a parsed Script into finished audio files."""
 
 import difflib
+import json
 import random
 import re
 import zlib
@@ -10,10 +11,10 @@ from pathlib import Path
 import numpy as np
 from scipy.signal import butter, sosfiltfilt
 
-from . import audio, builtin_sounds, effects, local_voices, loudness, mixcheck, openal3d, stage, tts, voices
+from . import audio, builtin_sounds, effects, local_voices, loudness, mixcheck, openal3d, pieces, stage, tts, voices
 from .audio import SAMPLE_RATE
 from .errors import FilmError, ScriptErrors, ScriptProblem
-from .paths import SHARED_SOUNDS_DIR, SOUND_FOLDERS_FILE
+from .paths import GAINS_FILE, SHARED_SOUNDS_DIR, SOUND_FOLDERS_FILE
 from .script import (Cue, Line, Options, Pause, Scene, SideEnd, SideStart, Sound, StartChannel, Stop, Walk,
                      source_problem)
 from .stage import StageError, World
@@ -27,6 +28,15 @@ RECORDING_FOLDERS = ("voice", "recordings")
 NOT_IN_THE_ROOM = {"dry", "thought", "dream"}   # effects for what isn't really said in the place, so it gets no reverb
 WALK_STEPS = 6       # footsteps in a walk when the script doesn't say
 WALK_PACE = 0.55     # seconds between footsteps
+PART_TAIL = 1.0      # when only a part of a film is made, sounds may ring on this long after it
+
+
+@dataclass
+class Part:
+    """Which piece of a film to make: a scene by its name or number, the scene a line is in, or some lines."""
+    scene: str | None = None
+    at_line: int | None = None
+    lines: tuple | None = None   # (first, last)
 
 
 @dataclass
@@ -332,8 +342,8 @@ def placed_in_3d(work, warn):
     return work(effects.OldPlacer())
 
 
-def render(script, output_base, formats, say=print):
-    """Make the film. output_base is the file path without an ending. Returns (paths, seconds)."""
+def render(script, output_base, formats, say=print, part=None):
+    """Make the film, or a Part of it. output_base is the file path without an ending. Returns (paths, seconds)."""
     for notice in script.notices:
         say(notice)
     warnings = []
@@ -345,13 +355,59 @@ def render(script, output_base, formats, say=print):
 
     made = placed_in_3d(lambda placer: _render(script, output_base, formats, say, placer, "".join(warnings)
                                                or "3D sound, for headphones. Ears: "
-                                               f"{script.ears or openal3d.chosen_head()}"), warn)
+                                               f"{script.ears or openal3d.chosen_head()}", part), warn)
+    pieces.tidy()
     if warnings:
         say(warnings[0])  # again at the end, where it won't be missed
     return made
 
 
-def _render(script, output_base, formats, say, placer, kind):
+def _which_part(part, script, marks, scenes, total):
+    """(begin, end, a name for the file) of a Part. marks is [(line number, time)], scenes [(time, name, line number)]."""
+    if part.lines:
+        first, last = part.lines
+        starts = [t for number, t in marks if first <= number <= last]
+        if not starts or first > last:
+            raise FilmError(f"Nothing happens between lines {first} and {last} of the script.")
+        return min(starts), next((t for number, t in marks if number > last), total), f"lines {first} to {last}"
+    if not scenes:
+        raise FilmError("This film has no scenes yet. Put a line such as  Scene: The Kitchen  where each one starts.")
+    if part.at_line is not None:
+        before = [i for i, s in enumerate(scenes) if s[2] <= part.at_line]
+        if not before:
+            return 0.0, scenes[0][0], "the start"
+        index = before[-1]
+    else:
+        wanted, names = part.scene.strip().lower(), [name.lower() for _, name, _ in scenes]
+        found = [i for i, name in enumerate(names) if name == wanted] or \
+            ([int(wanted) - 1] if wanted.isdigit() and 0 < int(wanted) <= len(names) else []) or \
+            [i for i, name in enumerate(names) if wanted and wanted in name]
+        if not found:
+            raise FilmError(f'There is no scene called "{part.scene}". The scenes are: '
+                            + ", ".join(f"{i + 1}, {name}" for i, (_, name, _) in enumerate(scenes)) + ".")
+        index = found[0]
+    end = scenes[index + 1][0] if index + 1 < len(scenes) else total
+    return scenes[index][0], end, f"scene {index + 1} {scenes[index][1]}"
+
+
+def _gains(path, gain=None):
+    """How much the whole film was last turned up, so a part of it is as loud as it will be there. Or save that."""
+    try:
+        known = json.loads(GAINS_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        known = {}
+    if gain is None:
+        return known.get(str(path.resolve()))
+    known = {film: value for film, value in known.items() if Path(film).exists()}
+    known[str(path.resolve())] = gain
+    try:
+        GAINS_FILE.parent.mkdir(exist_ok=True)
+        GAINS_FILE.write_text(json.dumps(known), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _render(script, output_base, formats, say, placer, kind, part=None):
     film_dir = script.path.parent
     finder = SoundFinder(film_dir)
     cast_voices = _check(script, finder)
@@ -410,7 +466,9 @@ def _render(script, output_base, formats, say, placer, kind):
             item.fade_out = fade
         finished.append(item)
 
+    marks, scenes = [], []   # [(line number, time)] and [(time, name, line number)]
     for event in script.events:
+        marks.append((source_of[id(event)].called_from, t))
         if isinstance(event, Line):
             member = script.cast[event.speaker]
             opts = member.options.combined_with(event.options)
@@ -554,6 +612,7 @@ def _render(script, output_base, formats, say, placer, kind):
             last_was_line = False
         elif isinstance(event, Scene):
             scene = event.name
+            scenes.append((t, scene, source_of[id(event)].called_from))
             log.append(f"{_fmt_time(t)}  Scene: {event.name}")
 
     if last_was_line:
@@ -565,7 +624,14 @@ def _render(script, output_base, formats, say, placer, kind):
     if side_ends > t + script.ending:
         notes.append((t, "An action that was told not to wait is still going when the film ends."))
 
-    # 3. Mix.
+    # 3. Mix. Times in the mix are counted from begin, which is 0 for a whole film.
+    begin, end = 0.0, total
+    if part:
+        begin, until, name = _which_part(part, script, marks, scenes, total)
+        begin = int(max(0.0, begin) * 100) / 100   # on an exact step of the stage, so it is just like the whole film
+        end = min(total, until + PART_TAIL)
+        placed = [p for p in placed if p.start < until and p.start + audio.seconds(p.audio) > begin]
+        say(f"Making only {name}.")
     say("Mixing...")
     if world.here:
         world.finish(total + 1)
@@ -577,24 +643,25 @@ def _render(script, output_base, formats, say, placer, kind):
             if p.dry is not None:
                 answers += _answers(p, world, placer, script.reverb)
         placed += answers
-        world.check_walks()
+        if not part:
+            world.check_walks()
         notes += world.notes
-    n = int(np.ceil(total * SAMPLE_RATE)) + 1
+    n = int(np.ceil((end - begin) * SAMPLE_RATE)) + 1
     mix = np.zeros((n, 2), dtype=np.float32)
     for p in placed:
         if p.kind == "speech":
-            _add(mix, p.audio, p.start)
+            _add(mix, p.audio, p.start - begin)
     voices_only = mix.copy()
     for p in placed:
         if p.kind != "speech":
-            _add(mix, p.audio, p.start)
-    duck = _duck_envelope(speech_spans, n)
+            _add(mix, p.audio, p.start - begin)
+    duck = _duck_envelope(speech_spans, int(np.ceil(total * SAMPLE_RATE)) + 1)
     beds = []
     for item in finished:
         start = max(item.start, 0.0)
         wear_at(start)
         length = int((item.end - start) * SAMPLE_RATE)
-        if length <= 0:
+        if length <= 0 or start >= end or item.end <= begin:
             continue
         opts = item.options
         if not opts.loop:
@@ -603,6 +670,15 @@ def _render(script, output_base, formats, say, placer, kind):
             clip = audio.loop_to(item.audio, length)  # blending would break the beat
         else:
             clip = audio.seamless_loop(item.audio, length)
+        if part:  # fade it and cut it down to what is heard before placing it, as placing is the slow part
+            if opts.movement is not None and not item.source and not item.fills:
+                clip = placer.put(clip, opts)
+            clip = audio.fade(clip, opts.fade_in, min(item.fade_out, audio.seconds(clip)))
+            skipped = max(0.0, begin - start)
+            start += skipped
+            clip = clip[int(round(skipped * SAMPLE_RATE)):int(round((end - start + skipped) * SAMPLE_RATE))]
+            if not len(clip):
+                continue
         if item.source:
             size, emitter = opts.size, world.emitters.get(item.channel)
             if size is None and emitter:
@@ -611,10 +687,11 @@ def _render(script, output_base, formats, say, placer, kind):
                                 up=_up(opts, item.source, world, start, clip), size=size)
         elif item.fills:
             clip = _fill_place(clip, item.fills, world, start, placer)
-        elif opts.movement is not None:  # moves across the whole time it plays
+        elif opts.movement is not None and not part:  # moves across the whole time it plays
             clip = placer.put(clip, opts)
-        fade_out = min(item.fade_out, audio.seconds(clip))
-        clip = audio.fade(clip, opts.fade_in, fade_out) * opts.gain * _default_level(item.channel)
+        if not part:
+            clip = audio.fade(clip, opts.fade_in, min(item.fade_out, audio.seconds(clip)))
+        clip = clip * (opts.gain * _default_level(item.channel))
         if item.channel == "music" and item.end < total - 0.1 and len(item.audio) > 60 * SAMPLE_RATE \
                 and length < len(item.audio) - SAMPLE_RATE:
             notes.append((item.end, f"The song {item.name} is cut off {_fmt_time((len(item.audio) - length) / SAMPLE_RATE)} "
@@ -625,21 +702,39 @@ def _render(script, output_base, formats, say, placer, kind):
         if ducked:
             i = int(start * SAMPLE_RATE)
             clip = _dip(clip, duck[i:i + len(clip)])
-        _add(mix, clip, start)
+        _add(mix, clip, start - begin)
 
-    scale = loudness.film_gain(voices_only, mix)
+    scale = part and _gains(script.path) or loudness.film_gain(voices_only, mix)
     mix *= scale
     mix, held_down = loudness.limit(mix)
+    if part:
+        mix = audio.fade(mix, 0.05 if begin else 0.0, PART_TAIL / 2 if end < total else 0.0)
+        base = Path(output_base).parent / "parts" / f"{Path(output_base).name} - {safe_filename(name)}"
+        written = [audio.save(mix, Path(f"{base}.{fmt}"), title=f"{script.title}, {name}") for fmt in formats]
+        return list(dict.fromkeys(written)), end - begin
+    _gains(script.path, scale)
     check_lines = mixcheck.report(
         [(p.start, p.audio, p.label, p.scene) for p in placed if p.kind == "speech"],
         [(p.start, p.audio, p.label, p.scene) for p in placed if p.kind == "sound"],
         beds, mix, held_down, total, script.ending, notes)
 
-    written = [audio.save(mix, Path(f"{output_base}.{fmt}"), title=script.title) for fmt in formats]
+    written = [audio.save(mix, Path(f"{output_base}.{fmt}"), title=script.title,
+                          chapters=_chapters(scenes)) for fmt in formats]
     timeline_path = Path(f"{output_base} - timeline.txt")
     timeline_path.write_text(
         f"{script.title}\nLength {_fmt_time(total)}\n" + f"{kind}\n" + "\n" + "\n".join(log + check_lines) + "\n", encoding="utf-8")
     return list(dict.fromkeys(written)), total
+
+
+def _chapters(scenes):
+    """A chapter for each scene, as [(when it starts, name)]. Anything before the first scene is a chapter too."""
+    out = {round(max(0.0, t), 3): name or "Scene" for t, name, _ in scenes}   # two at the same moment: the last one counts
+    if not out:
+        return []
+    if min(out) > 1:
+        out[0.0] = "Start"
+    chapters = sorted(out.items())
+    return [(0.0, chapters[0][1])] + chapters[1:]
 
 
 def _cue_words(cue):
@@ -847,7 +942,9 @@ def _default_level(channel):
 
 
 def _add(mix, clip, start):
-    i = int(round(max(start, 0) * SAMPLE_RATE))
+    i = int(round(start * SAMPLE_RATE))
+    if i < 0:
+        clip, i = clip[-i:], 0
     piece = clip[: max(0, len(mix) - i)]
     mix[i:i + len(piece)] += piece
 

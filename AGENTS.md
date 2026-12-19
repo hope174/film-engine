@@ -26,6 +26,9 @@ with `& .\filmengine\run.bat`. In cmd, use `filmengine\run.bat`. From a POSIX sh
 4. Make it: `filmengine\run.bat make <film-name>`. Never pass `--play` or `--ask-play`. They play
    audio on the user's speakers or wait for keyboard input. The film is written to
    `films/<film-name>/output/<Title>.ogg`. Films are always OGG: never add a `Format:` line.
+   To try a change in a long film, `filmengine\run.bat make <film-name> --scene <name or number>` makes just that scene in
+   `output/parts`. Always make the whole film before reporting back, because only that has a Mix check.
+   Give every scene a `Scene:` line with a short, clear name: they become the chapters of the film.
 5. Verify: you can't listen to the film, so read `output/<Title> - timeline.txt`. It lists the
    time of every line and sound. Check the order and the gaps, and that the total length is
    sensible. It ends with a Mix check that lists sounds much louder or quieter than the

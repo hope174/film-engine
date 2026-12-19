@@ -145,6 +145,19 @@ class Dialogs(unittest.TestCase):
             self.assertFalse(dialog.good())
         self.assertIn("digits", box.call_args[0][0])
 
+    def test_making_only_the_scene_the_cursor_is_in(self):
+        asked = []
+        with mock.patch.object(self.frame, "run_in_background", lambda work, done: (work(), done(([Path("a.ogg")], 5.0), None))), \
+                mock.patch.object(self.module.films, "make_film", lambda path, say, part: asked.append(part)), \
+                mock.patch.object(self.module.wx, "MessageBox", lambda text, *a: asked.append(text)):
+            self.frame.goto_line(11)
+            self.frame.on_make_scene(None)
+            self.frame.on_make(None)
+        self.assertEqual(asked[0].at_line, 11)
+        self.assertIn("The scene is ready", asked[1])
+        self.assertIsNone(asked[2])
+        self.assertIn("The film is ready", asked[3])
+
     def test_shortcuts_are_not_used_twice(self):
         bar, seen = self.frame.GetMenuBar(), {}
         for menu, _ in bar.GetMenus():
