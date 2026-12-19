@@ -38,6 +38,7 @@ def main():
         "--name", "Film Maker",
         "--distpath", str(DIST), "--workpath", str(WORK), "--specpath", str(WORK),
         "--add-data", f"{ROOT / 'filmengine' / 'template_script.txt'};filmengine",
+        "--add-data", f"{ROOT / 'filmengine' / 'openal'};filmengine/openal",
         "--collect-data", "edge_tts", "--collect-data", "certifi",
         str(ROOT / "Film Maker.pyw"),
     ], check=True)

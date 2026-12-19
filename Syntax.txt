@@ -277,6 +277,20 @@ Right:
     [listener: middle]
 
 
+3D SOUND
+
+3D sound is for headphones. Near the top of the script, write 3D sound: on.
+Directions then sound as they do to real ears. above, below, overhead and up set how high
+a sound is, which ordinary sound leaves out.
+Right:
+    3D sound: on
+    [sound: beep, overhead]
+    [sound: click, behind left, up 30]
+Wrong:
+    3D sound: loud
+    (It can only be on or off.)
+
+
 ACTIONS, REPEATS AND VALUES
 
 An action gives a name to some lines, so you can use them again. It ends with [end].

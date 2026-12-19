@@ -119,6 +119,13 @@ class Dialogs(unittest.TestCase):
         self.assertIn("Mara: ahead and to the left, close", report.call_args[0][1])
         self.assertEqual([p.name for p in self.script.parent.iterdir()], ["script.txt"])
 
+    def test_3d_switch(self):
+        with mock.patch.object(self.frame, "tell"):
+            self.frame.on_3d_sound(None)
+            self.assertEqual(self.frame.editor.GetLineText(1), "3D sound: on")
+            self.frame.on_3d_sound(None)
+        self.assertEqual(self.frame.editor.GetLineText(1), "3D sound: off")
+
     def test_missing_things_are_explained(self):
         self.frame.editor.ChangeValue("Title: Empty")
         with mock.patch.object(self.frame, "tell") as tell:

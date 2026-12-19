@@ -109,6 +109,7 @@ POSITION_WORDS = {
     "behind": 180, "behind left": -135, "behind right": 135,
     "back left": -135, "back right": 135,
 }
+HEIGHT_WORDS = {"above": 60, "overhead": 80, "below": -40}   # only heard in films with 3D sound
 DISTANCE_WORDS = {"close": 0.6, "near": 0.6, "very close": 0.35, "nearby": 0.8}
 MOVEMENTS = {
     "move left to right": "left to right", "left to right": "left to right",
@@ -123,7 +124,7 @@ MOVEMENTS = {
 # "rate -10%", "pitch +5hz", "pan -50", "angle 120", "distance 2",
 # and for walking: "from angle 40", "from distance 2.5", "steps 6", "pace 0.55"
 NUMBER_SETTINGS = re.compile(
-    r"^(fade in|fade out|from angle|from distance|delay|skip|length|volume|gain|rate|speed|pitch|pan|angle|distance|steps|pace)\s*:?\s*"
+    r"^(fade in|fade out|from angle|from distance|delay|skip|length|volume|gain|rate|speed|pitch|pan|angle|distance|steps|pace|up)\s*:?\s*"
     r"([+-]?\d+(?:\.\d+)?)\s*(%|hz|db|s|sec|secs|second|seconds)?$"
 )
 
@@ -131,11 +132,11 @@ AUDIO_CHANNELS = {"music": "music", "ambience": "ambience", "ambient": "ambience
                   "background": "background", "atmosphere": "ambience"}
 AT = re.compile(r"^(?:at|beside|next to)\s+(?:the\s+)?(.+)$")
 SOUND_WORDS = {"sound", "sfx", "effect sound", "sound effect", "play"}
-SETTINGS = {"title", "gap", "ending", "format", "cast", "scene", "note", "notes", "author", "by"}
+SETTINGS = {"title", "gap", "ending", "format", "cast", "scene", "note", "notes", "author", "by", "3d sound"}
 
 
 def all_option_words():
-    return sorted(set(SPEECH_STYLES) | set(SYNONYMS) | FLAGS | set(POSITION_WORDS) | set(DISTANCE_WORDS)
+    return sorted(set(SPEECH_STYLES) | set(SYNONYMS) | FLAGS | set(POSITION_WORDS) | set(DISTANCE_WORDS) | set(HEIGHT_WORDS)
                   | set(MOVEMENTS) | set(EFFECTS) | {"no duck"})
 
 
@@ -146,6 +147,7 @@ class Options:
     rate: int = 0
     pitch: int = 0
     angle: float | None = None
+    up: float | None = None
     distance: float | None = None
     movement: str | None = None
     loop: bool = False
@@ -175,7 +177,7 @@ class Options:
         merged.gain = self.gain * other.gain
         merged.rate = self.rate + other.rate
         merged.pitch = self.pitch + other.pitch
-        for name in ("angle", "distance", "movement", "feeling"):
+        for name in ("angle", "up", "distance", "movement", "feeling"):
             if getattr(other, name) is None:
                 setattr(merged, name, getattr(self, name))
         if other.at is None and not other.says_where():
@@ -206,6 +208,8 @@ def _apply_word(opts, word):
         opts.angle = POSITION_WORDS[word]
     elif word in DISTANCE_WORDS:
         opts.distance = DISTANCE_WORDS[word]
+    elif word in HEIGHT_WORDS:
+        opts.up = HEIGHT_WORDS[word]
     elif word in MOVEMENTS:
         opts.movement = MOVEMENTS[word]
     elif word in FLAGS:
@@ -236,6 +240,8 @@ def _apply_number(opts, match):
         opts.angle = value
     elif name == "distance":
         opts.distance = max(0.1, value)
+    elif name == "up":
+        opts.up = max(-90.0, min(90.0, value))
     elif name == "from angle":
         opts.from_angle = value
     elif name == "from distance":
@@ -286,7 +292,7 @@ def parse_options(text):
 
 
 def _unknown_word_message(piece):
-    setting = re.match(r"^(fade in|fade out|from angle|from distance|delay|skip|length|volume|gain|rate|speed|pitch|pan|angle|distance|steps|pace)\b", piece)
+    setting = re.match(r"^(fade in|fade out|from angle|from distance|delay|skip|length|volume|gain|rate|speed|pitch|pan|angle|distance|steps|pace|up)\b", piece)
     if setting:
         return f'"{piece}" needs a number written in digits, like  {setting.group(1)} 2'
     words = difflib.get_close_matches(piece, all_option_words(), n=6, cutoff=0.6)
@@ -393,6 +399,7 @@ class Script:
     gap: float = 0.5
     ending: float = 3.0
     formats: list = field(default_factory=lambda: ["ogg"])
+    sound_3d: bool = False   # place sounds with OpenAL, for headphones
     sources: list = field(default_factory=list)   # the expand.Source of each event
     avoid: dict = field(default_factory=dict)     # what not to use -> what to use instead, or ""
 
@@ -593,6 +600,10 @@ def _apply_setting(script, key, value, number):
         if not match:
             raise OptionError(f"{key.title()} should be a number of seconds, like  {key.title()}: 0.5")
         setattr(script, key, float(match.group(1)))
+    elif key == "3d sound":
+        if value.lower() not in ("on", "yes", "off", "no"):
+            raise OptionError("3D sound can be on or off, like  3D sound: on")
+        script.sound_3d = value.lower() in ("on", "yes")
     elif key == "format":
         words = re.split(r"[\s,]+|\band\b", value.lower().replace(".", " "))
         formats = [w for w in words if w]

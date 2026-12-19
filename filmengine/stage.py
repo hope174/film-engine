@@ -39,6 +39,7 @@ class Place:
     group: int = 0          # places in different groups can't hear each other
     floor: str | None = None
     spots: dict = field(default_factory=dict)   # lower case name -> (x, y) from the origin
+    heights: dict = field(default_factory=dict)   # spots that are above or below, in degrees
 
 
 @dataclass
@@ -69,6 +70,7 @@ class Source:
     character: str | None = None
     position: tuple | None = None
     place: str | None = None
+    up: float | None = None     # degrees above the listener
 
 
 @dataclass
@@ -176,7 +178,8 @@ class World:
         here = [self.here] if self.here else []
         for place in here + [p for p in self.places if p != self.here]:
             if key in self.places[place].spots:
-                return Source(position=self._point(place, self.places[place].spots[key]), place=place)
+                return Source(position=self._point(place, self.places[place].spots[key]), place=place,
+                              up=self.places[place].heights.get(key))
         if key in self.doors:
             door = self.doors[key]
             side = door.to if self.here == door.to else door.place
@@ -232,10 +235,12 @@ class World:
             raise StageError(f"Start with a place, such as  [place: Kitchen]  and then add the {what}.")
         return self.defining
 
-    def add_spot(self, name, angle, distance):
+    def add_spot(self, name, angle, distance, up=None):
         place = self._need_place("spot")
         key = self._named(name, "spot")
         self.places[place].spots[key] = polar(angle or 0.0, distance if distance is not None else 1.0)
+        if up is not None:
+            self.places[place].heights[key] = up
 
     def add_door(self, name, to, opens, closes, options, is_open):
         place = self._need_place("door")
@@ -265,7 +270,7 @@ class World:
         if options.angle is not None or options.distance is not None:
             if at:
                 raise StageError(f"Give {name} either a spot or an angle and distance, not both.")
-            self.add_spot(name, options.angle, options.distance)
+            self.add_spot(name, options.angle, options.distance, options.up)
             target = name
         elif at:
             self.find(at)

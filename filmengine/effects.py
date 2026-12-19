@@ -237,6 +237,18 @@ def _pan_gains(angle):
     return np.cos(theta) * np.sqrt(2), np.sin(theta) * np.sqrt(2)
 
 
+SWEEPS = {"left to right": (-80, 80), "right to left": (80, -80),
+          "from left": (-80, 0), "from right": (80, 0)}  # "from" ones stop in the middle
+
+
+def approach(audio, movement):
+    """Grow louder or quieter, for a sound that comes closer or goes away."""
+    if movement not in ("closer", "away"):
+        return audio.astype(np.float32)
+    ends = (0.25, 1.0) if movement == "closer" else (1.0, 0.25)
+    return (audio * np.linspace(*ends, len(audio))[:, None]).astype(np.float32)
+
+
 def position(audio, angle=None, distance=None, movement=None):
     """Place a sound around the listener.
 
@@ -248,10 +260,8 @@ def position(audio, angle=None, distance=None, movement=None):
         return audio
     m = audio.mean(axis=1)
     n = len(m)
-    sweeps = {"left to right": (-80, 80), "right to left": (80, -80),
-              "from left": (-80, 0), "from right": (80, 0)}  # "from" ones stop in the middle
-    if movement in sweeps:
-        left, right = _pan_gains(np.linspace(*sweeps[movement], n))
+    if movement in SWEEPS:
+        left, right = _pan_gains(np.linspace(*SWEEPS[movement], n))
     else:
         left, right = _pan_gains(angle or 0.0)
     out = np.stack([m * left, m * right], axis=1).astype(np.float32)
@@ -266,17 +276,15 @@ def position(audio, angle=None, distance=None, movement=None):
         if distance > 1.5:  # far sounds lose a little top end; never echo (the user dislikes it)
             out = _filter(out, "lowpass", max(1200, 8000 / distance), order=2)
 
-    if movement in ("closer", "away"):
-        ramp = np.linspace(0.25, 1.0, len(out)) if movement == "closer" else np.linspace(1.0, 0.25, len(out))
-        out = out * ramp[:, None]
-    return out.astype(np.float32)
+    return approach(out, movement)
 
 
 FAR_LEVELS = [1.3, 1.5, 1.9, 2.4, 3.0, 3.8, 5.0, 8000 / 1200]  # distances, matching the dulling in position()
 
 
-def _moving(audio, angle, distance):
-    """position() for a sound whose angle and distance change. One value every 10 ms."""
+def from_afar(audio, angle, distance, behind=0.7):
+    """A sound in mono, as loud and as dull as its distance makes it, before it is given a side.
+    behind is how much duller it is at the back."""
     n = len(audio)
     at = np.linspace(0, n, len(angle))
     samples = np.arange(n)
@@ -294,28 +302,32 @@ def _moving(audio, angle, distance):
                 copy = m if i == 0 else _filter(m, "lowpass", max(1200, 8000 / far_away), order=2)
                 blend += each(share) * copy
         m = blend
-    behind = np.clip(-np.cos(np.radians(angle)), 0, None)
-    if behind.any():
-        b = each(behind)
-        m = ((1 - 0.7 * b) * m + 0.7 * b * _filter(m, "lowpass", 2200, order=2)) * (1 - 0.2 * b)
-    m = m * each(np.minimum(1.6, 1.0 / np.maximum(distance, 0.3)))
-    left, right = _pan_gains(angle)
-    return np.stack([m * each(left), m * each(right)], axis=1).astype(np.float32)
+    back = np.clip(-np.cos(np.radians(angle)), 0, None)
+    if back.any():
+        b = each(back)
+        m = ((1 - behind * b) * m + behind * b * _filter(m, "lowpass", 2200, order=2)) * (1 - 0.2 * b)
+    return (m * each(np.minimum(1.6, 1.0 / np.maximum(distance, 0.3)))).astype(np.float32)
+
+
+def _moving(audio, angle, distance):
+    """position() for a sound whose angle and distance change. One value every 10 ms."""
+    m = from_afar(audio, angle, distance)
+    return m[:, None] * np.concatenate([envelope(gains, len(m)) for gains in _pan_gains(angle)], axis=1)
 
 
 def steady(values):
     return float(np.ptp(values)) < 1e-3
 
 
-def place_sound(audio, angle, distance, wall, level=None):
-    """Put a sound on the stage. Every argument after the first is an array, one value every
+def place_sound(audio, angle, distance, wall, level=None, placed=None):
+    """Put a sound on the stage. angle, distance, wall and level are arrays, one value every
     10 ms. wall is how much of the sound comes through a closed door, from 0 to 1."""
-    def placed(clip):
+    def flat(clip):
         if steady(angle) and steady(distance):
             return position(clip, float(angle[0]), float(distance[0]))
         return _moving(clip, angle, distance)
 
-    out = mix_wall(audio, wall, placed)
+    out = mix_wall(audio, wall, placed or flat)
     if level is not None and not (steady(level) and level[0] == 1):
         out = out * envelope(level, len(out))
     return out.astype(np.float32)
@@ -334,6 +346,17 @@ def mix_wall(audio, wall, placed):
         return behind
     w = envelope(wall, len(audio))
     return placed(audio) * (1 - w) + behind * w
+
+
+class Placer:
+    """Places sounds between two speakers. openal3d.Placer does the same in 3D for headphones.
+    up is how high a sound is, in degrees, and only 3D sound can do anything with it."""
+
+    def position(self, audio, angle=None, distance=None, movement=None, up=None):
+        return position(audio, angle, distance, movement)
+
+    def place(self, audio, angle, distance, wall, level=None, up=None):
+        return place_sound(audio, angle, distance, wall, level)
 
 
 EFFECTS = {

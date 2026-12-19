@@ -183,6 +183,18 @@ follow keeps someone in the middle while everything else moves around them:
 To hear a description of where everyone is at any line, press F2 in Film Maker.
 
 
+3D SOUND FOR HEADPHONES
+
+    3D sound: on
+With this line near the top, the film copies what a real head and ears do to sound, so behind,
+to the side and above are much clearer. It is made for headphones, and can sound odd on speakers.
+Anyone straight ahead sounds just as they do without it. It never adds echo.
+    [sound: smoke alarm, overhead]
+above, overhead and below set the height, or use up 30 for an exact angle.
+The engine tries 3D sound out before using it. If a computer can't manage it, the film is made
+with ordinary sound, and it tells you. The Film menu in Film Maker turns it on or off.
+
+
 DOING THINGS AGAIN
 
     [repeat 3]             does the lines down to [end] three times

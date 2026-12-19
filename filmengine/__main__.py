@@ -3,6 +3,7 @@
     python -m filmengine make <film>        make the audio file for a film
     python -m filmengine check <film>       look for mistakes without making anything
     python -m filmengine where <film> [line]  say where everyone is after a line of the script
+    python -m filmengine sound-check        see if 3D sound works on this computer
     python -m filmengine new <name>         start a new film from the template
     python -m filmengine voices [words]     list voices, e.g. "british female"
     python -m filmengine try <voice> [text] [--style "whisper, echo"]
@@ -62,6 +63,21 @@ def cmd_where(args):
     from .films import describe_stage
 
     print(describe_stage(find_script(args.film), args.line))
+
+
+def cmd_sound_check(args):
+    from . import openal3d
+
+    if args.inside:  # the process that may crash; works_here() is waiting for its answer
+        try:
+            openal3d.self_test()
+        except openal3d.OpenALError as e:
+            raise FilmError(str(e))
+        return
+    problem = openal3d.works_here()
+    if problem:
+        raise FilmError(f"3D sound doesn't work on this computer. Films will use ordinary sound instead. {problem}")
+    print("3D sound works on this computer.")
 
 
 def cmd_new(args):
@@ -136,7 +152,7 @@ def cmd_sounds(args):
 def cmd_words(args):
     from . import builtin_sounds
     from .effects import EFFECTS
-    from .script import CUE_EXAMPLES, DISTANCE_WORDS, FLAGS, MOVEMENTS, POSITION_WORDS, SPEECH_STYLES, SYNONYMS
+    from .script import CUE_EXAMPLES, DISTANCE_WORDS, FLAGS, HEIGHT_WORDS, MOVEMENTS, POSITION_WORDS, SPEECH_STYLES, SYNONYMS
 
     groups = [
         ("Speaking styles (voices only)", SPEECH_STYLES),
@@ -145,6 +161,7 @@ def cmd_words(args):
                                          and e != "drive"]),
         ("Positions", POSITION_WORDS),
         ("Distances", DISTANCE_WORDS),
+        ("Heights (only with 3D sound)", list(HEIGHT_WORDS) + ["up 30"]),
         ("Movements", MOVEMENTS),
         ("Sound and music options", sorted(FLAGS | {"no duck"})),
         ("Settings with a number", ["fade in 2", "fade out 2", "delay 1.5", "skip 2", "length 3",
@@ -188,6 +205,10 @@ def main(argv=None):
     p.add_argument("film")
     p.add_argument("line", nargs="?", type=int, help="the line number; leave it out for the end of the film")
     p.set_defaults(func=cmd_where)
+
+    p = sub.add_parser("sound-check", help="see if 3D sound works on this computer (silent)")
+    p.add_argument("--inside", action="store_true", help=argparse.SUPPRESS)
+    p.set_defaults(func=cmd_sound_check)
 
     p = sub.add_parser("new", help="start a new film")
     p.add_argument("name", nargs="*")

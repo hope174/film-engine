@@ -640,6 +640,8 @@ class FilmMaker(wx.Frame):
             ("&Check script\tF7", "Look for mistakes without making the film", self.on_check, True),
             ("&Play film\tF9", "Listen to the finished film", self.on_play),
             None,
+            ("&3D sound for this film, on or off\tCtrl+3", "Realistic direction for headphones", self.on_3d_sound),
+            None,
             ("Open &timeline", "What happens at each minute and second", self.on_open_timeline),
             ("Open &lines list", "Every spoken line with its id, for recordings", self.on_open_lines),
         ])
@@ -676,6 +678,7 @@ class FilmMaker(wx.Frame):
         ])
         menu("&Tools", [
             ("Try a &voice...\tCtrl+Shift+V", "Hear any voice say anything", self.on_try_voice),
+            ("Check &3D sound", "See if 3D sound works on this computer. Plays nothing", self.on_sound_check, True),
             ("&Word list", "Every style, effect and option word", self.on_word_list),
         ])
         menu("&Help", [
@@ -1172,7 +1175,43 @@ class FilmMaker(wx.Frame):
             copy.unlink(missing_ok=True)
         self.report(f"Where everyone is at line {line + 1}", text)
 
+    def on_3d_sound(self, event):
+        if not self.need_film():
+            return
+        title = None
+        for i in range(self.editor.GetNumberOfLines()):
+            name, colon, value = self.editor.GetLineText(i).partition(":")
+            if colon and name.strip().lower() == "3d sound":
+                on = value.strip().lower() not in ("on", "yes")
+                self.replace_line(i, f"3D sound: {'on' if on else 'off'}")
+                break
+            if colon and name.strip().lower() == "title" and title is None:
+                title = i
+        else:
+            on = True
+            if title is None:
+                self.editor.SetInsertionPoint(0)
+                self.editor.WriteText("3D sound: on\n")
+            else:
+                self.insert_after_line(title, "3D sound: on")
+        message = ("3D sound is on for this film. It is made for headphones." if on
+                   else "3D sound is off. This film uses ordinary sound.")
+        self.say(message)
+        self.tell(message, "3D sound")
+
     # ---------- tools
+
+    def on_sound_check(self, event):
+        from . import openal3d
+        self.say("Checking 3D sound. Nothing will play.")
+
+        def done(problem, error):
+            problem = str(error) if error else problem
+            self.tell("3D sound works on this computer." if not problem else
+                      f"3D sound doesn't work on this computer. Films will use ordinary sound instead.\n\n{problem}",
+                      "Check 3D sound")
+
+        self.run_in_background(openal3d.works_here, done)
 
     def try_voice(self, voice, text, style):
         self.say(f"Getting a sample of {voice}...")
@@ -1233,6 +1272,7 @@ class FilmMaker(wx.Frame):
             "Control Shift L: choose where we listen from.",
             "Control Shift T: start, stop, open or close something.",
             "Control D: do an action.",
+            "Control 3: turn 3D sound on or off for this film.",
             "F1: syntax examples.",
             "",
             "New lines are added below the line the cursor is on.",
