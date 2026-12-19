@@ -53,9 +53,9 @@ ROOMS = {
     "garage": Room(35, 1.0, 50, 7),
     "basement": Room(35, 0.9, 35, 8),
     "large hall": Room(45, 2.0, 55, 22),
-    "church": Room(60, 3.8, 45, 35),
-    "cave": Room(65, 2.8, 40, 20),
-    "tunnel": Room(65, 2.2, 60, 12),
+    "church": Room(45, 3.8, 45, 35),
+    "cave": Room(50, 2.8, 40, 20),
+    "tunnel": Room(50, 2.2, 60, 12),
 }
 WORDS = ("light", "heavy", "dull", "bright")
 
