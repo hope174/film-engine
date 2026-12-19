@@ -53,6 +53,7 @@ class Place:
     high: dict = field(default_factory=dict)      # how far spots are from the floor
     walls: tuple | None = None                    # (left, right, back, front) from the origin
     things: dict = field(default_factory=dict)    # lower case name -> shapes.Thing, placed from the origin
+    reverbs: list = field(default_factory=list)   # [(time, reverb.Room or None)], how the place answers sounds
 
 
 @dataclass
@@ -239,6 +240,14 @@ class World:
         if key in place.high:
             return place.high[key]
         return max((t.height for t in place.things.values() if t.holds(spot)), default=None)
+
+    def set_reverb(self, room, t):
+        place = self.places[self._need_place("reverb")]
+        place.reverbs = [r for r in place.reverbs if r[0] < t] + [(t, room)]
+
+    def reverb_of(self, place, t):
+        """The reverb.Room of a place at a time, or None if it has no reverb."""
+        return _steps_at(self.places[place].reverbs, np.array([t]), None)[0]
 
     def _walls(self, place):
         """The walls of a place as (left, right, back, front) on the whole stage, or None."""
@@ -891,6 +900,20 @@ class World:
         values = (self._place[index] == self._ids[place]).astype(float)
         return _ease(values, list(np.nonzero(np.diff(values))[0] + 1), int(CUT_SECONDS * RATE))
 
+    def whose_places(self, source, start, seconds):
+        """(place, how much the source is in it, how much the listener is in it) for each place with either of them
+        in it. Both are values from 0 to 1, RATE a second. With no source, the sound is wherever the listener is."""
+        times, index = self._stretch(start, seconds)
+        ours = self._place[index]
+        theirs = ours if source is None else self._place_ids(source.character, times) if source.character else \
+            np.full(len(times), self._ids[source.place])
+
+        def share(where, i):
+            here = (where == i).astype(float)
+            return _ease(here, list(np.nonzero(np.diff(here))[0] + 1), int(DOOR_SECONDS * RATE))
+        names = list(self.places)
+        return [(names[i], share(theirs, i), share(ours, i)) for i in sorted(set(theirs.tolist()) | set(ours.tolist())) if i >= 0]
+
     def _barriers(self, theirs, ours, times):
         n = len(times)
         wall, level = np.zeros(n), np.ones(n)
@@ -967,6 +990,9 @@ class World:
             left, right, back, front = self.places[self.here].walls
             out += ["", f"Walls of {self.places[self.here].name}, from its middle: {-left:g} to the left, {right:g} to the "
                     f"right, {front:g} ahead, {-back:g} behind."]
+        room = self.reverb_of(self.here, t)
+        if room:
+            out += ["", f"Reverb in {self.places[self.here].name}: {room.in_words()}."]
         spots = {k: v for k, v in spots.items() if k not in things}
         if spots:
             out.append("")

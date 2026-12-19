@@ -25,7 +25,9 @@ from pathlib import Path
 
 from .effects import EFFECTS
 from .errors import ScriptErrors, ScriptProblem
+from . import reverb
 from .expand import Expander
+from .openal3d import heads
 
 # Words that change how a voice speaks. Each maps to adjustments that are
 # added together: rate (percent), pitch (Hz), gain (multiplier), effects.
@@ -137,7 +139,7 @@ AUDIO_CHANNELS = {"music": "music", "ambience": "ambience", "ambient": "ambience
                   "background": "background", "atmosphere": "ambience"}
 AT = re.compile(r"^(?:at|beside|next to)\s+(?:the\s+)?(.+)$")
 SOUND_WORDS = {"sound", "sfx", "effect sound", "sound effect", "play"}
-SETTINGS = {"title", "gap", "ending", "format", "cast", "scene", "note", "notes", "author", "by", "3d sound"}
+SETTINGS = {"title", "gap", "ending", "format", "cast", "scene", "note", "notes", "author", "by", "3d sound", "ears", "reverb"}
 
 
 def all_option_words():
@@ -418,6 +420,8 @@ class Script:
     formats: list = field(default_factory=lambda: ["ogg"])
     notices: list = field(default_factory=list)   # things to tell the writer that aren't mistakes
     sources: list = field(default_factory=list)   # the expand.Source of each event
+    ears: str | None = None    # the head to hear the film through, or None for the one chosen on this computer
+    reverb: float = 1.0        # how much of every place's reverb is used
     avoid: dict = field(default_factory=dict)     # what not to use -> what to use instead, or ""
 
 
@@ -555,10 +559,10 @@ def source_problem(source, message, lines=None):
 
 def _only_describes(event, source):
     """A shared file sets things up. It can't make anything happen except inside its actions."""
-    if isinstance(event, Cue) and event.action in ("place", "walls", "object", "spot", "door", "emitter", "feet", "avoid"):
+    if isinstance(event, Cue) and event.action in ("place", "walls", "object", "spot", "door", "emitter", "feet", "avoid", "reverb"):
         event.defining = True
         return event
-    raise OptionError("A shared file can only describe things: the cast, places, walls, objects, spots, doors, emitters, feet, "
+    raise OptionError("A shared file can only describe things: the cast, places, walls, objects, spots, doors, emitters, feet, reverb, "
                       "values, avoid and actions. Put this inside an  [action: ...]  or in the script.")
 
 
@@ -623,6 +627,17 @@ def _apply_setting(script, key, value, number):
         if value.lower() in ("off", "no"):  # older scripts may still have this line
             script.notices.append("This script says 3D sound: off, but the old sound has been retired, so the film is made in "
                                   "3D. You can take that line out.")
+    elif key == "ears":
+        script.ears = _known_head(value)
+    elif key == "reverb":
+        match = re.match(r"^(\d+(?:\.\d+)?)\s*%?$", value)
+        if value.lower() in ("off", "no", "none"):
+            script.reverb = 0.0
+        elif match:
+            script.reverb = min(300.0, float(match.group(1))) / 100
+        elif value.lower() not in ("on", "yes"):
+            raise OptionError("Reverb can be on, off, or a number, like  Reverb: 50  for half as much in every place. To give "
+                              "a place reverb, write a line such as  [reverb: hallway]  after the place.")
     elif key == "format":
         words = re.split(r"[\s,]+|\band\b", value.lower().replace(".", " "))
         formats = [w for w in words if w]
@@ -634,6 +649,35 @@ def _apply_setting(script, key, value, number):
     elif key == "scene":
         script.events.append(Scene(value, number))
     # cast, note, author: headings or information only.
+
+
+def _known_head(name):
+    head = name.strip().lower()
+    if head not in heads():
+        raise OptionError(f'I don\'t know the ears "{name.strip()}". You can use: ' + ", ".join(heads()) + ".")
+    return head
+
+
+def _parse_reverb(parts, number):
+    """[reverb: hallway, heavy, amount 40]"""
+    name = re.sub(r"^(?:a|an|the)\s+", "", parts[0].lower())
+    if name in ("off", "none", "no"):
+        return Cue("reverb", "off", Options(), number, {"room": None})
+    if name not in reverb.ROOMS:
+        close = difflib.get_close_matches(name, list(reverb.ROOMS), n=1, cutoff=0.6)
+        raise OptionError(f'I don\'t know the reverb "{parts[0]}". ' + (f"Did you mean {close[0]}? " if close else "")
+                          + "You can use: " + ", ".join(reverb.ROOMS) + ", or off.")
+    words, numbers = [], {}
+    for part in parts[1:]:
+        match = re.match(r"^(amount|decay|brightness|size)\s+(\d+(?:\.\d+)?)\s*(?:%|seconds?|metres?|meters?)?$", part.lower())
+        if match:
+            numbers[match.group(1)] = float(match.group(2))
+        elif part.lower() in reverb.WORDS:
+            words.append(part.lower())
+        elif part:
+            raise OptionError(f'I don\'t understand "{part}" for a reverb. You can use light, heavy, dull or bright, and '
+                              "amount, decay, brightness or size with a number, like  [reverb: hallway, amount 30, decay 0.7]")
+    return Cue("reverb", name, Options(), number, {"room": reverb.describe(name, words, numbers)})
 
 
 def _parse_bracket(inner, number):
@@ -705,7 +749,7 @@ def _parse_bracket(inner, number):
 
 # ---------------------------------------------------------------- the stage
 
-CUE = re.compile(r"^(place|walls|object|pose|face|spot|door|emitter|feet|put|move|start|listener|follow|open|close|avoid)\b\s*:?\s*(.*)$",
+CUE = re.compile(r"^(place|walls|object|pose|face|spot|door|emitter|feet|put|move|start|listener|follow|open|close|avoid|reverb|ears)\b\s*:?\s*(.*)$",
                  re.IGNORECASE)
 CLAUSE = re.compile(r"^(to|at|from|near|sound|floor|opens|closes|with|use)\s+(?:the\s+)?(.+)$", re.IGNORECASE)
 # Which named parts each cue takes.
@@ -734,6 +778,7 @@ CUE_EXAMPLES = {
     "put": "[put: Mara at sink]", "move": "[move: Mara to sink]", "start": "[start: fridge]",
     "listener": "[listener: at sink]", "follow": "[follow: Mara] or [follow: Mara, closely]", "open": "[open: front door]",
     "close": "[close: front door]", "avoid": "[avoid: door-slam, use door-close]",
+    "reverb": "[reverb: hallway, amount 30, decay 0.7, brightness 50, size 5]", "ears": "[ears: studio]",
 }
 
 
@@ -752,6 +797,10 @@ def _parse_cue(action, rest, number):
             name = match.group(2)
     if not name:
         raise OptionError(f"There is something missing here. It should look like  {example}")
+    if action == "ears":
+        return Cue(action, _known_head(rest), Options(), number)
+    if action == "reverb":
+        return _parse_reverb(parts, number)
     if action in ("place", "object", "spot", "door", "emitter") and (re.search(r"[{}=:()]|\band\b", name, re.IGNORECASE)):
         raise OptionError(f'"{name}" can\'t be used as a name. Leave out the word "and" and any symbols.')
     if action == "feet":

@@ -97,6 +97,18 @@ Effects are in `effects.py` (`EFFECTS` maps script words to functions; `position
 distance and movement). Speaking styles and synonyms are tables at the top of `script.py`.
 Built-in procedural sounds are in `builtin_sounds.py`.
 
+### Heads and reverb
+
+`Ears.wear(head)` switches the HRTF by resetting the loopback device, and each head is calibrated once. `average` is
+OpenAL's built-in head, and the others are `filmengine/openal/heads/*.mhr`, whose README says how they were made. A film uses its
+`Ears:` line, then `ears.txt` (written by the `ears` command, not in git), then `average`. `[ears:]` changes it partway.
+
+`[reverb:]` gives a place a `reverb.Room`, which `reverb.py` turns into settings for OpenAL's EAX reverb. `Ears.room` draws
+only the wet sound, with the source silenced by a filter, and scales it so that amount 100 is as much energy as the voice at
+distance 1. `render._answers` adds it as extra `Placed` sounds of kind `room`, so the dry sound is never touched and a
+film with no reverb is the same as before. A place's reverb surrounds a listener who is in it, and is folded to
+mono and placed at the doorway for one who isn't. Beds (music, ambience, emitters) get none.
+
 ## Git
 
 `films/` is ignored: the repository is public and the films are private, so they stay on this

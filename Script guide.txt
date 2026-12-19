@@ -210,7 +210,7 @@ With shapes in a place:
     Feet are heard from the floor, and a voice comes from lower when its owner sits down.
     An emitter at a wide object sounds wide when we are close to it.
 A place without walls or objects works just as it did before. Make a door with no sounds, and the word
-open, for a doorway with nothing in it. Nothing here ever adds echo.
+open, for a doorway with nothing in it. None of this adds echo, unless you give the place a reverb.
 
     [face: Mara to window]     Mara turns, and keeps looking at it. Use a person, spot, door or angle.
     [face: Mara, ahead]        turns her back to facing ahead
@@ -224,7 +224,7 @@ The mix check tells you if someone walked somewhere but still sounds as if they 
 3D SOUND FOR HEADPHONES
 
 Every film copies what a real head and ears do to sound, so behind, to the side and above are
-clear. It is made for headphones, and can sound odd on speakers. It never adds echo.
+clear. It is made for headphones, and can sound odd on speakers. It adds no echo by itself.
 You don't need to turn it on. Older scripts may have a line about 3D sound, which you can take out.
     [sound: smoke alarm, overhead]
 above, overhead and below set the height, or use up 30 for an exact angle.
@@ -240,6 +240,47 @@ Give a journey a length, such as length 10. A steady sound that is shorter than 
 
 The engine tries 3D sound out before using it. If a computer can't manage it, the film is made with
 the old left and right sound instead, and you get a warning. The old sound is never used otherwise.
+
+
+WHOSE EARS
+
+The shape of your head and ears is how you tell front from behind. Films copy a head that suits most
+people, but another may suit you better:
+    average    the one films have always used
+    studio     a dummy head made for recording
+    small, large    people with a small or a large head
+    sharp      a person whose ears change sound the most between front, behind and above
+To choose one for every film made on this computer, run:  filmengine\run.bat ears studio
+To choose one for a single film, put this near the top of its script:
+    Ears: studio
+
+
+REVERB
+
+Reverb is the sound of a place answering. No place has any until you ask for it:
+    [place: Hallway]
+    [reverb: hallway]
+The kinds are bedroom, living room, small room, kitchen, bathroom, hallway, stairwell, garage, basement,
+large hall, church, cave and tunnel. Change them with light, heavy, dull or bright, or set them exactly:
+    amount 30         how much there is. 100 is as much reverb as voice, for someone close by
+    decay 0.7         how many seconds it takes to die away
+    brightness 50     0 is dull, like carpet and curtains. 100 is hard, like tiles
+    size 5            how many metres across the place is
+Someone far away in the place has more reverb than someone close, as in real life. When we are in another
+room, the reverb comes through the doorway with the voice, and is muffled if the door is shut.
+Only people and sounds that are in the place get reverb: the ones put somewhere, or with an angle or
+distance. A narrator gets none, and neither do thoughts, dreams, music, ambience or emitters. Add the
+word dry to keep one line or sound out of it.
+Reverb: 50  near the top of a script halves it in every place, and  Reverb: off  takes it all away.
+The older words echo, reverb, room, hall, church and cave still work on single lines, but they don't know
+where anyone is. This sounds more real.
+
+
+HOW LOUD A FILM IS
+
+You don't need to set this. Every film is made so its voices are as loud as in every other film. If
+something is much louder, such as a slam, only that moment is turned down, and the mix check tells you.
+Music drops while anyone speaks, most of all in the part of it where words are.
 
 
 DOING THINGS AGAIN

@@ -4,6 +4,7 @@
     python -m filmengine check <film>       look for mistakes without making anything
     python -m filmengine where <film> [line]  say where everyone is after a line of the script
     python -m filmengine sound-check        see if 3D sound works on this computer
+    python -m filmengine ears [name]        list the heads films can be heard through, or choose one
     python -m filmengine new <name>         start a new film from the template
     python -m filmengine voices [words]     list voices, e.g. "british female"
     python -m filmengine try <voice> [text] [--style "whisper, echo"]
@@ -80,6 +81,23 @@ def cmd_sound_check(args):
     print("3D sound works on this computer.")
 
 
+def cmd_ears(args):
+    from . import openal3d
+    from .paths import EARS_FILE
+
+    known = openal3d.heads()
+    if args.name:
+        name = args.name.strip().lower()
+        if name not in known:
+            raise FilmError(f'I don\'t know the ears "{args.name}". You can use: ' + ", ".join(known) + ".")
+        EARS_FILE.write_text(name + "\n", encoding="utf-8")
+        print(f"Films made from now on are heard through the {name} ears, unless their script names others.")
+        return
+    print("Ears you can use: " + ", ".join(known))
+    print(f"Chosen now: {openal3d.chosen_head()}")
+    print("To choose, add a name, such as:  filmengine\\run.bat ears studio")
+
+
 def cmd_new(args):
     script = create_film(" ".join(args.name))
     folder_name = script.parent.name
@@ -151,7 +169,9 @@ def cmd_sounds(args):
 
 def cmd_words(args):
     from . import builtin_sounds
+    from . import reverb
     from .effects import EFFECTS
+    from .openal3d import heads
     from .script import CUE_EXAMPLES, DISTANCE_WORDS, FLAGS, HEIGHT_WORDS, MOVEMENTS, POSITION_WORDS, SIZE_WORDS, SPEECH_STYLES, SYNONYMS
 
     groups = [
@@ -173,6 +193,9 @@ def cmd_words(args):
         ("Stage lines (Syntax.txt shows how to write each one)", list(CUE_EXAMPLES.values())),
         ("Measurements for objects, spots, doors and walls", ["left 0.5", "right 0.5", "ahead 0.8", "back 0.8",
                                                              "width 0.9", "depth 0.5", "height 0.75", "turned 45"]),
+        ("Reverbs for a place, in [reverb: ...]", list(reverb.ROOMS) + ["off"]),
+        ("Words that change a reverb", list(reverb.WORDS) + ["amount 30", "decay 0.7", "brightness 50", "size 5"]),
+        ("Ears, in [ears: ...] or Ears:", heads()),
         ("Kinds of object", ["seat", "bed"]),
         ("Poses", ["standing", "sitting", "lying"]),
         ("Script tools", ["[use: house]", "[set: name = value]", "[repeat 3]", "[action: name, word]",
@@ -215,6 +238,10 @@ def main(argv=None):
     p = sub.add_parser("sound-check", help="see if 3D sound works on this computer (silent)")
     p.add_argument("--inside", action="store_true", help=argparse.SUPPRESS)
     p.set_defaults(func=cmd_sound_check)
+
+    p = sub.add_parser("ears", help="list or choose whose ears films are heard through")
+    p.add_argument("name", nargs="?")
+    p.set_defaults(func=cmd_ears)
 
     p = sub.add_parser("new", help="start a new film")
     p.add_argument("name", nargs="*")

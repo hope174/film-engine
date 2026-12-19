@@ -385,7 +385,13 @@ def journey(opts, samples):
 class OldPlacer:
     """DEPRECATED: the old left and right panning. Films use openal3d.Placer, which has the same
     methods. This one is only here for a computer where OpenAL fails, and render.py gives a warning
-    when that happens. Don't use it for anything new. It ignores height (up) and size."""
+    when that happens. Don't use it for anything new. It ignores height (up), size, heads and reverb."""
+
+    def wear(self, head):
+        pass
+
+    def room(self, mono, angle, up, room):
+        return None
 
     def position(self, audio, angle=None, distance=None, movement=None, up=None):
         return position(audio, angle, distance, movement)

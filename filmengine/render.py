@@ -24,6 +24,7 @@ DEFAULT_STOP_FADE = 1.0
 DUCK_LEVEL, DUCK_WORDS = 0.45, 0.22
 WORDS = (300, 4000)  # Hz
 RECORDING_FOLDERS = ("voice", "recordings")
+NOT_IN_THE_ROOM = {"dry", "thought", "dream"}   # effects for what isn't really said in the place, so it gets no reverb
 WALK_STEPS = 6       # footsteps in a walk when the script doesn't say
 WALK_PACE = 0.55     # seconds between footsteps
 
@@ -32,11 +33,12 @@ WALK_PACE = 0.55     # seconds between footsteps
 class Placed:
     start: float
     audio: np.ndarray
-    kind: str = "sound"   # "speech", "sound" or "step"
+    kind: str = "sound"   # "speech", "sound", "step" or "room" (a place answering another sound)
     label: str = ""
     scene: str = ""
     source: object = None   # where it is on the stage, worked out once the whole film is laid out
     options: object = None
+    dry: object = None      # the sound before it was given a side, kept when a reverb may need it
 
 
 @dataclass
@@ -270,6 +272,8 @@ def _apply_cue(cue, world, t, playing=()):
     elif cue.action == "object":
         world.add_thing(name, opts.angle, opts.distance, words.get("kind", "solid"),
                         *(cue.sizes.get(size) for size in ("width", "depth", "height", "turned")))
+    elif cue.action == "reverb":
+        world.set_reverb(words["room"], t)
     elif cue.action == "pose":
         world.pose(name, words["pose"], t)
     elif cue.action == "face":
@@ -340,7 +344,8 @@ def render(script, output_base, formats, say=print):
         say(warnings[0])
 
     made = placed_in_3d(lambda placer: _render(script, output_base, formats, say, placer, "".join(warnings)
-                                               or "3D sound, for headphones"), warn)
+                                               or "3D sound, for headphones. Ears: "
+                                               f"{script.ears or openal3d.chosen_head()}"), warn)
     if warnings:
         say(warnings[0])  # again at the end, where it won't be missed
     return made
@@ -389,8 +394,14 @@ def _render(script, output_base, formats, say, placer, kind):
     heard_at = {}     # where each character last spoke, to notice someone jumping across the room
     notes = []        # (time, words) for the mix check
 
+    worn = [(float("-inf"), script.ears or openal3d.chosen_head())]   # the head the film is heard through, and since when
+    placer.wear(worn[0][1])
+    reverbs = script.reverb > 0 and any(isinstance(e, Cue) and e.action == "reverb" for e in script.events)
     side_ends = 0.0
     source_of = {id(e): s for e, s in zip(script.events, script.sources)}
+
+    def wear_at(when):
+        placer.wear([head for since, head in worn if since <= when][-1])
 
     def stop_channel(key, at, fade):
         item = running.pop(key)
@@ -409,9 +420,10 @@ def _render(script, output_base, formats, say, placer, kind):
                 clip = audio.load(speech[requests[id(event)]])
             spoken_length = audio.seconds(clip)
             source = _where(event, world)
-            clip = _shape(clip, opts, placer, source)
+            dry = _raw(clip, opts)
+            clip = _side(dry, opts, placer, source)
             start = (last_line_start if opts.overlap else t) + opts.delay
-            placed.append(Placed(start, clip, "speech", f"{ids[id(event)]} {member.name}", scene, source, opts))
+            placed.append(Placed(start, clip, "speech", f"{ids[id(event)]} {member.name}", scene, source, opts, dry if reverbs else None))
             _notice_jump(heard_at, notes, event.speaker, member.name, opts, source, start, scene)
             speech_spans.append((start, start + spoken_length))
             log.append(f"{_fmt_time(start)}  {ids[id(event)]}  {member.name}: {event.text}")
@@ -426,11 +438,12 @@ def _render(script, output_base, formats, say, placer, kind):
             wanted = int((opts.length or 0) * SAMPLE_RATE)
             if opts.movement in effects.JOURNEYS and wanted > len(clip):
                 clip = audio.seamless_loop(clip, wanted)  # a short engine sound can make a long journey
-            clip = _shape(clip, opts, placer, source)
+            dry = _raw(clip, opts)
+            clip = _side(dry, opts, placer, source)
             start = t + opts.delay
             if last_was_line and not opts.nowait:
                 start = max(0.0, start - script.gap / 2)  # a sound needs less gap than speech
-            placed.append(Placed(start, clip, "sound", event.name, scene, source, opts))
+            placed.append(Placed(start, clip, "sound", event.name, scene, source, opts, dry if reverbs else None))
             log.append(f"{_fmt_time(start)}  [sound: {event.name}]")
             if not opts.nowait:
                 t = start + audio.seconds(clip)
@@ -442,8 +455,8 @@ def _render(script, output_base, formats, say, placer, kind):
                 start = max(0.0, start - script.gap / 2)
             steps = _walk(event, finder, start, placer)
             heard_at.clear()  # someone has walked, so a new position is no surprise
-            for when, clip in steps:
-                placed.append(Placed(when, clip, "step", event.name, scene))
+            for when, clip, dry, step_opts in steps:
+                placed.append(Placed(when, clip, "step", event.name, scene, None, step_opts, dry if reverbs else None))
             end = steps[-1][0] + audio.seconds(steps[-1][1])
             log.append(f"{_fmt_time(start)}  [walk: {event.name}, {len(steps)} steps, until {_fmt_time(end)}]")
             if not opts.nowait:
@@ -469,6 +482,15 @@ def _render(script, output_base, formats, say, placer, kind):
                 _apply_cue(event, world, t, running)
                 continue
             begin = t + event.options.delay
+            if event.action in ("reverb", "ears"):  # in time for a sound that starts a little early, see below
+                log.append(f"{_fmt_time(begin)}  [{_cue_words(event)}]")
+                since = max(0.0, begin - script.gap / 2 - 0.01)
+                if event.action == "ears":
+                    worn.append((since, event.name))
+                    placer.wear(event.name)
+                else:
+                    _apply_cue(event, world, since, running)
+                continue
             result, details = _apply_cue(event, world, begin, running)
             if event.action in ("place", "put", "listener", "follow", "pose", "face"):
                 log.append(f"{_fmt_time(begin)}  [{_cue_words(event)}]")
@@ -484,7 +506,7 @@ def _render(script, output_base, formats, say, placer, kind):
                 clips = _move_steps(event, details, finder, begin, turn=source_of[id(event)].turn)
                 for when, clip in clips:
                     placed.append(Placed(when, clip, "step", details.sound, scene,
-                                         stage.Source(character=details.character), event.options))
+                                         stage.Source(character=details.character), event.options, clip if reverbs else None))
                 end = begin + (details.steps - 1) * details.pace
                 name = world.spoken(details.character)
                 log.append(f"{_fmt_time(begin)}  [{name} walks to {details.target}, {details.steps} steps, "
@@ -502,8 +524,9 @@ def _render(script, output_base, formats, say, placer, kind):
                     source = world.find(details.name)
                     if world.here in (details.place, details.to):
                         source.place = world.here
-                    clip = _shape(audio.trim(finder.find(sound), opts.skip, opts.length), opts, placer, source)
-                    placed.append(Placed(begin, clip, "sound", sound, scene, source, opts))
+                    dry = _raw(audio.trim(finder.find(sound), opts.skip, opts.length), opts)
+                    clip = _side(dry, opts, placer, source)
+                    placed.append(Placed(begin, clip, "sound", sound, scene, source, opts, dry if reverbs else None))
                     if not event.options.nowait:
                         t = begin + audio.seconds(clip)
             if event.action in ("move", "open", "close"):
@@ -546,9 +569,14 @@ def _render(script, output_base, formats, say, placer, kind):
     say("Mixing...")
     if world.here:
         world.finish(total + 1)
+        answers = []
         for p in placed:
+            wear_at(p.start)
             if p.source:
                 p.audio = _on_stage(p.audio, p.source, world, p.start, p.options, placer, p.kind)
+            if p.dry is not None:
+                answers += _answers(p, world, placer, script.reverb)
+        placed += answers
         world.check_walks()
         notes += world.notes
     n = int(np.ceil(total * SAMPLE_RATE)) + 1
@@ -564,6 +592,7 @@ def _render(script, output_base, formats, say, placer, kind):
     beds = []
     for item in finished:
         start = max(item.start, 0.0)
+        wear_at(start)
         length = int((item.end - start) * SAMPLE_RATE)
         if length <= 0:
             continue
@@ -614,6 +643,10 @@ def _render(script, output_base, formats, say, placer, kind):
 
 
 def _cue_words(cue):
+    if cue.action == "ears":
+        return f"now heard through the {cue.name} ears"
+    if cue.action == "reverb":
+        return f"reverb: {cue.name}" + (f", {cue.words['room'].in_words()}" if cue.words["room"] else "")
     if cue.action == "pose":
         return f"{cue.name} is {cue.words['pose']}"
     if cue.action == "face":
@@ -688,15 +721,58 @@ def _on_stage(clip, source, world, start, opts, placer, kind):
     return audio.fade(clip, opts.fade_in, opts.fade_out or 0.0)
 
 
-def _shape(clip, opts, placer, source=None):
-    """Everything a clip's options ask for. A clip with a source is positioned later, on the stage."""
+def _raw(clip, opts):
+    """Everything a clip's options ask for, except where it is heard from."""
     if opts.reverse:
         clip = clip[::-1]
-    clip = effects.apply(clip, opts.effects)
+    return (effects.apply(clip, opts.effects) * opts.gain).astype(np.float32)
+
+
+def _side(clip, opts, placer, source=None):
+    """Put a clip where its options say. A clip with a source is positioned later, on the stage."""
     if source is None:
         clip = placer.put(clip, opts)
         clip = audio.fade(clip, opts.fade_in, opts.fade_out or 0.0)
-    return (clip * opts.gain).astype(np.float32)
+    return clip
+
+
+def _answers(p, world, placer, share):
+    """The reverb of a sound, as more Placed sounds. The place it is made in answers it, which we hear all around
+    if we are there too, or coming through the doorway if we aren't. Then our own place answers
+    whatever comes in from outside. Anyone with no place or direction, such as a narrator, gets none."""
+    opts = p.options
+    if NOT_IN_THE_ROOM & set(opts.effects) or not (p.source or opts.says_where() or opts.up is not None):
+        return []
+    seconds, out = audio.seconds(p.audio), []
+    dry = audio.fade(p.dry, opts.fade_in, opts.fade_out or 0.0).mean(axis=1)
+    if p.source:
+        angle = world.heard(p.source, p.start, seconds)[0]
+        up = _up(opts, p.source, world, p.start, p.audio, p.kind == "step")
+    else:
+        angle, up = np.full(2, float(opts.angle or 0.0)), opts.up
+    for place, theirs, ours in world.whose_places(p.source, p.start, seconds):
+        room = world.reverb_of(place, p.start)
+        if room is None or room.amount * share <= 0:
+            continue
+        room = room.changed(amount=room.amount * share)
+        if theirs.any():
+            wet = placer.room(dry * effects.envelope(theirs, len(dry))[:, 0], angle, up, room)
+            if wet is None:
+                return []
+            here = effects.envelope(world.inside(place, p.start, audio.seconds(wet)), len(wet))
+            sound = wet * here
+            if here.min() < 1 and p.source:
+                # 1.2 makes up for what is lost by folding the two ears into one.
+                beyond = np.repeat(wet.mean(axis=1, keepdims=True) * 1.2, 2, axis=1) * (1 - here)
+                sound = sound + placer.place(beyond, *world.heard(p.source, p.start, audio.seconds(wet)))
+            out.append(Placed(p.start, sound.astype(np.float32), "room", p.label, p.scene))
+        coming_in = ours * (1 - theirs)
+        if p.source and coming_in.any():
+            wet = placer.room(p.audio.mean(axis=1) * effects.envelope(coming_in, len(p.audio))[:, 0], angle, up, room)
+            if wet is None:
+                return []
+            out.append(Placed(p.start, wet, "room", p.label, p.scene))
+    return out
 
 
 _CHANNEL_NAMES = ("music", "ambience", "background")
@@ -730,7 +806,7 @@ def _step_order(names, count, rng):
 
 
 def _walk(event, finder, start, placer):
-    """Lay out the footsteps of a walk. Returns [(start, clip)].
+    """Lay out the footsteps of a walk. Returns [(start, clip, the clip before it was given a side, its options)].
 
     The steps go from the from angle and distance to the angle and distance, using the
     step files in a shuffled order with no file twice in a row. Timing and loudness vary
@@ -756,8 +832,8 @@ def _walk(event, finder, start, placer):
         step_opts.distance = from_distance + (end_distance - from_distance) * share
         step_opts.movement = None
         step_opts.gain = opts.gain * rng.uniform(0.85, 1.1)
-        clip = _shape(audio.trim(finder.find(order[i]), opts.skip, opts.length), step_opts, placer)
-        steps.append((when, clip))
+        dry = _raw(audio.trim(finder.find(order[i]), opts.skip, opts.length), step_opts)
+        steps.append((when, _side(dry, step_opts, placer), dry, step_opts))
         gap = pace * rng.uniform(0.92, 1.08)
         if i >= count - 3:  # slowing down to stop
             gap *= 1.12 if i == count - 3 else 1.25

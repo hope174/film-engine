@@ -94,6 +94,9 @@ These English voices are known to exist and sound distinct. Use the short name i
   `[action:]` and `[do: ..., 6 times]` for anything that happens an exact number of times.
 - Every film is made in 3D for headphones. If `make` prints a line starting `Warning: OpenAL`, the old
   stereo sound was used instead, so tell the user.
+- Give a place `[reverb: ...]` only if the user asks for reverb in that film. Without it nothing echoes. Never use the `echo`,
+  `hall`, `church` or `cave` styles for a place. See REVERB in `Syntax.txt`.
+- Don't add an `Ears:` line unless asked. The head is chosen for the whole computer with `filmengine\run.bat ears`.
 - Use `[pause 1]` to `[pause 3]` between scenes, and end with `[stop all, fade out 4]`.
 - Spoken text is read literally. Write numbers, abbreviations and symbols the way they should be
   said, such as "Doctor Hale" rather than "Dr. Hale". Never put styles after the colon.

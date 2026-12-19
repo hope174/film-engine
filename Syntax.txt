@@ -350,6 +350,45 @@ Wrong:
     (Write the height in digits, such as up 30.)
 
 
+EARS
+
+Everyone's ears are different. Ears chooses the head a whole film is heard through, and ears in
+square brackets changes it part of the way, for comparing them.
+Right:
+    Ears: studio
+    Narrator: Every sound in this film is heard through the studio ears.
+    [ears: sharp]
+    [sound: click, behind]
+Wrong:
+    [ears: elephant]
+    (It can be average, studio, small, large or sharp.)
+
+
+REVERB
+
+Places have no reverb unless you give them one. Name the kind of place it sounds like. It belongs to the
+place it is written after. amount is how much there is, decay is how many seconds it lasts, brightness goes
+from 0, dull, to 100, hard, and size is how many metres across the place is.
+Right:
+    [place: Hallway]
+    [reverb: hallway]
+    [put: Mara, distance 1]
+    Mara: You can hear the hallway around me.
+    [reverb: hallway, light, dull]
+    [reverb: hallway, amount 25, decay 0.6, brightness 40, size 5]
+    [reverb: off]
+Right:
+    Reverb: 50
+    (Every place has half as much of its reverb. Reverb: off takes it all away.)
+Wrong:
+    [reverb: hallway]
+    (Write the place first, such as [place: Hallway].)
+Wrong:
+    [place: Hallway]
+    [reverb: hallway, amount lots]
+    (Write the amount in digits, or use light or heavy.)
+
+
 ACTIONS, REPEATS AND VALUES
 
 An action gives a name to some lines, so you can use them again. It ends with [end].

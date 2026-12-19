@@ -19,6 +19,9 @@ music/
 sounds/*
 !sounds/Put shared sounds here.txt
 
+# Whose ears films are made for on this computer.
+ears.txt
+
 # Any other audio, wherever it is.
 *.wav
 *.mp3

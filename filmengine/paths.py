@@ -14,6 +14,7 @@ else:
 FILMS_DIR = ROOT / "films"
 SHARED_SOUNDS_DIR = ROOT / "sounds"
 SOUND_FOLDERS_FILE = ROOT / "sound-folders.txt"
+EARS_FILE = ROOT / "ears.txt"   # the head chosen on this computer, made by the ears command
 CACHE_DIR = ROOT / ".cache"
 TTS_CACHE_DIR = CACHE_DIR / "speech"
 TEMPLATE = ENGINE_DIR / "template_script.txt"
