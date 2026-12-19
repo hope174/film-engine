@@ -76,7 +76,7 @@ def cmd_sound_check(args):
         return
     problem = openal3d.works_here()
     if problem:
-        raise FilmError(f"3D sound doesn't work on this computer. Films will use ordinary sound instead. {problem}")
+        raise FilmError(f"Warning: OpenAL does not work on this computer, so films will use the old left and right sound instead of 3D. {problem}")
     print("3D sound works on this computer.")
 
 
@@ -161,8 +161,8 @@ def cmd_words(args):
                                          and e != "drive"]),
         ("Positions", POSITION_WORDS),
         ("Distances", DISTANCE_WORDS),
-        ("Heights (only with 3D sound)", list(HEIGHT_WORDS) + ["up 30"]),
-        ("Sizes (only with 3D sound)", list(SIZE_WORDS) + ["size 90"]),
+        ("Heights", list(HEIGHT_WORDS) + ["up 30"]),
+        ("Sizes", list(SIZE_WORDS) + ["size 90"]),
         ("Journey settings", ["mph 40 (past ...)", "every 6 (circling)"]),
         ("Movements", MOVEMENTS),
         ("Sound and music options", sorted(FLAGS | {"no duck"})),

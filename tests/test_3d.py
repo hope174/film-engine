@@ -83,7 +83,7 @@ class Direction(unittest.TestCase):
         clip = effects._filter(noise(16), "bandpass", [200, 3000], order=2)
         for words in ("past left to right, distance 4, mph 60", "past front to back, up 80, distance 5, mph 90"):
             full = self.put(clip, words)
-            flat = effects.Placer().put(clip, parse_options(words))
+            flat = effects.OldPlacer().put(clip, parse_options(words))
             blocks = np.sqrt((full[:16 * 44100].reshape(-1, 4410, 2) ** 2).mean(axis=(1, 2)))
             self.assertAlmostEqual(blocks.argmax() / 10, 8, delta=0.35)
             middle = slice(int(7.8 * 44100), int(8.2 * 44100))
@@ -115,7 +115,7 @@ class Direction(unittest.TestCase):
 
 class Films(ScriptCase):
     make = WholeFilm.make
-    SCRIPT = "3D sound: on\n" + HOME + "[put: Mara at sink]\nMara: Hi.\n[move: Mara to stove]\n[sound: beep, overhead]"
+    SCRIPT = HOME + "[put: Mara at sink]\nMara: Hi.\n[move: Mara to stove]\n[sound: beep, overhead]"
 
     @unittest.skipIf(REASON, REASON)
     def test_a_film_in_3d(self):
@@ -123,14 +123,17 @@ class Films(ScriptCase):
         self.assertIn("3D sound, for headphones", self.timeline)
 
     def test_falls_back_when_it_does_not_work(self):
-        ordinary = self.make(self.SCRIPT.replace("on\n", "off\n", 1))
+        said = []
         with mock.patch.object(openal3d, "works_here", lambda: "It crashed."):
-            np.testing.assert_array_equal(self.make(self.SCRIPT), ordinary)
-        self.assertIn("did not work on this computer", self.timeline)
+            self.make(self.SCRIPT, said=said)
+        self.assertIn("Warning: OpenAL did not work", self.timeline)
+        self.assertEqual(sum(s.startswith("Warning:") for s in said), 2)  # when it happens, and at the end
+        self.assertTrue(said[-1].startswith("Warning:"))
 
     @unittest.skipIf(REASON, REASON)
     def test_falls_back_when_it_fails_half_way(self):
-        ordinary = self.make(self.SCRIPT.replace("on\n", "off\n", 1))
+        with mock.patch.object(openal3d, "works_here", lambda: "It crashed."):
+            ordinary = self.make(self.SCRIPT)
         with mock.patch.object(openal3d.Ears, "draw", side_effect=openal3d.OpenALError("Broken.")):
             np.testing.assert_array_equal(self.make(self.SCRIPT), ordinary)
         with mock.patch.object(openal3d.Placer, "place", side_effect=openal3d.OpenALError("Broken.")):
@@ -138,8 +141,13 @@ class Films(ScriptCase):
         self.make(self.SCRIPT)  # and it still works afterwards
         self.assertIn("3D sound, for headphones", self.timeline)
 
-    def test_bad_setting(self):
-        self.assertIn("on or off", self.problem("3D sound: loud"))
+    @unittest.skipIf(REASON, REASON)
+    def test_old_sound_cannot_be_chosen(self):
+        said = []
+        self.make("3D sound: off\n" + self.SCRIPT, said=said)
+        self.assertIn("3D sound, for headphones", self.timeline)
+        self.assertIn("has been retired", said[0])
+        self.assertIn("always on", self.problem("3D sound: loud"))
 
 
 class Trying(unittest.TestCase):

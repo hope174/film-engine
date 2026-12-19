@@ -72,11 +72,11 @@ example doesn't behave as labelled. Run it after any change to the script format
    applies them. A sound that keeps still goes through `effects.position`, so it is exactly what the same
    angle and distance give when written by hand. `rehearse` runs the cues with no sound, for `check`,
    `where` and F2 in the window.
-   Both kinds of sound go through a `Placer`: `effects.Placer` pans between two speakers, and
-   `openal3d.Placer` (scripts with `3D sound: on`) uses OpenAL Soft's HRTF through a loopback device, so it
+   Everything goes through `openal3d.Placer`, which uses OpenAL Soft's HRTF through a loopback device, so it
    needs no sound card and plays nothing. OpenAL does direction only; loudness, distance and doors come from
-   `effects.py` either way. `openal3d.works_here` first tests it in a child process (`sound-check --inside`), and any
-   failure falls back to ordinary sound. The DLL, its licence and fixed settings are in `filmengine/openal/`.
+   `effects.py`. `openal3d.works_here` first tests it in a child process (`sound-check --inside`), and any
+   failure falls back to the deprecated stereo panning in `effects.OldPlacer`, with a warning
+   (`render.placed_in_3d`). Nothing else may use `OldPlacer`. The DLL, its licence and fixed settings are in `filmengine/openal/`.
 3. The mix is summed in float32 at 44.1 kHz stereo, music is ducked under speech, and the result
    is peak-normalised to about -1 dBFS and written by `audio.save`.
 

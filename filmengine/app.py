@@ -640,8 +640,6 @@ class FilmMaker(wx.Frame):
             ("&Check script\tF7", "Look for mistakes without making the film", self.on_check, True),
             ("&Play film\tF9", "Listen to the finished film", self.on_play),
             None,
-            ("&3D sound for this film, on or off\tCtrl+3", "Realistic direction for headphones", self.on_3d_sound),
-            None,
             ("Open &timeline", "What happens at each minute and second", self.on_open_timeline),
             ("Open &lines list", "Every spoken line with its id, for recordings", self.on_open_lines),
         ])
@@ -865,7 +863,14 @@ class FilmMaker(wx.Frame):
         name = self.script_path.parent.name
         self.say(f"Making {name}. This can take a minute. You can keep working while you wait.")
         path = self.script_path
-        self.run_in_background(lambda: films.make_film(path, say=self.say), self.made)
+        self.warnings = []
+
+        def say(text):
+            if text.startswith("Warning:") and text not in self.warnings:
+                self.warnings.append(text)
+            self.say(text)
+
+        self.run_in_background(lambda: films.make_film(path, say=say), self.made)
 
     def made(self, result, error):
         if error:
@@ -874,7 +879,8 @@ class FilmMaker(wx.Frame):
             return
         written, seconds = result
         self.say(f"Done. The film is {length_words(seconds)} long. Saved as {written[0].name}.")
-        answer = wx.MessageBox(f"The film is ready. It is {length_words(seconds)} long.\n\n"
+        warnings = "".join(w + "\n\n" for w in self.warnings)
+        answer = wx.MessageBox(f"The film is ready. It is {length_words(seconds)} long.\n\n{warnings}"
                                "Do you want to listen to it now?", "Film made",
                                wx.YES_NO | wx.ICON_INFORMATION, self)
         if answer == wx.YES:
@@ -1175,30 +1181,6 @@ class FilmMaker(wx.Frame):
             copy.unlink(missing_ok=True)
         self.report(f"Where everyone is at line {line + 1}", text)
 
-    def on_3d_sound(self, event):
-        if not self.need_film():
-            return
-        title = None
-        for i in range(self.editor.GetNumberOfLines()):
-            name, colon, value = self.editor.GetLineText(i).partition(":")
-            if colon and name.strip().lower() == "3d sound":
-                on = value.strip().lower() not in ("on", "yes")
-                self.replace_line(i, f"3D sound: {'on' if on else 'off'}")
-                break
-            if colon and name.strip().lower() == "title" and title is None:
-                title = i
-        else:
-            on = True
-            if title is None:
-                self.editor.SetInsertionPoint(0)
-                self.editor.WriteText("3D sound: on\n")
-            else:
-                self.insert_after_line(title, "3D sound: on")
-        message = ("3D sound is on for this film. It is made for headphones." if on
-                   else "3D sound is off. This film uses ordinary sound.")
-        self.say(message)
-        self.tell(message, "3D sound")
-
     # ---------- tools
 
     def on_sound_check(self, event):
@@ -1208,7 +1190,7 @@ class FilmMaker(wx.Frame):
         def done(problem, error):
             problem = str(error) if error else problem
             self.tell("3D sound works on this computer." if not problem else
-                      f"3D sound doesn't work on this computer. Films will use ordinary sound instead.\n\n{problem}",
+                      f"Warning: OpenAL does not work on this computer, so films will use the old left and right sound instead of 3D.\n\n{problem}",
                       "Check 3D sound")
 
         self.run_in_background(openal3d.works_here, done)
@@ -1272,7 +1254,6 @@ class FilmMaker(wx.Frame):
             "Control Shift L: choose where we listen from.",
             "Control Shift T: start, stop, open or close something.",
             "Control D: do an action.",
-            "Control 3: turn 3D sound on or off for this film.",
             "F1: syntax examples.",
             "",
             "New lines are added below the line the cursor is on.",

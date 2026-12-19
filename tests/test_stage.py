@@ -189,7 +189,7 @@ class Sound3(unittest.TestCase):
 class WholeFilm(ScriptCase):
     """Makes a short film with stand-in speech, so no voices are needed."""
 
-    def make(self, text, **files):
+    def make(self, text, said=None, **files):
         script = self.read(text, **files)
         speech = self.folder / "speech.wav"
         audio.save(effects.tremolo(np.full((44100, 2), 0.2, dtype=np.float32)), speech)
@@ -199,7 +199,7 @@ class WholeFilm(ScriptCase):
                 cache_path=lambda *a: speech), \
                 mock.patch.object(render.voices, "resolve", lambda v: v), \
                 mock.patch.object(render.audio, "save", lambda mix, path, title=None: mixes.append(mix.copy()) or path):
-            self.length = render.render(script, self.folder / "out", ["wav"], say=lambda *a: None)[1]
+            self.length = render.render(script, self.folder / "out", ["wav"], say=(said if said is not None else []).append)[1]
         self.timeline = (self.folder / "out - timeline.txt").read_text(encoding="utf-8")
         self.assertTrue(np.isfinite(mixes[0]).all())
         return mixes[0]

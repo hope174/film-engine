@@ -382,9 +382,10 @@ def journey(opts, samples):
     return angles, distance, ups, np.zeros(count)
 
 
-class Placer:
-    """Places sounds between two speakers. openal3d.Placer does the same in 3D for headphones.
-    up is how high a sound is, in degrees, and only 3D sound can do anything with it."""
+class OldPlacer:
+    """DEPRECATED: the old left and right panning. Films use openal3d.Placer, which has the same
+    methods. This one is only here for a computer where OpenAL fails, and render.py gives a warning
+    when that happens. Don't use it for anything new. It ignores height (up) and size."""
 
     def position(self, audio, angle=None, distance=None, movement=None, up=None):
         return position(audio, angle, distance, movement)

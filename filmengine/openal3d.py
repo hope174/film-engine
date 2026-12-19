@@ -1,12 +1,13 @@
-"""3D sound for headphones, using OpenAL Soft. A film asks for it with the line  3D sound: on
+"""3D sound for headphones, using OpenAL Soft. Every film is placed with it.
 
 OpenAL is only used for direction: it copies what a head and two ears do to a sound, so that
 behind, above and to one side are heard as they really are. Loudness, distance and closed doors are
-worked out by effects.py in the same way as for ordinary films. There is never any echo.
+worked out by effects.py. There is never any echo.
 
 Nothing is played. OpenAL draws the sound straight into memory (a "loopback" device), so no
 sound card is needed. OpenAL can misbehave on some computers, so it is first tried out in
-a separate process, where a crash does no harm: see works_here().
+a separate process, where a crash does no harm: see works_here(). When it can't be used,
+films fall back to the old panning in effects.OldPlacer, with a warning.
 """
 
 import ctypes
@@ -37,7 +38,7 @@ AL_FORMAT_MONO_FLOAT32 = 0x10010
 
 
 class OpenALError(Exception):
-    """3D sound can't be used. Films fall back to ordinary sound."""
+    """3D sound can't be used. Films fall back to the old panning, with a warning."""
 
 
 _library = None
@@ -188,8 +189,9 @@ class Ears:
         return out[self.delay:self.delay + n] * self.level
 
 
-class Placer(effects.Placer):
-    """Places sounds around the listener in 3D. It has the same methods as effects.Placer."""
+class Placer:
+    """Places sounds around the listener in 3D: position() for a fixed spot or simple movement,
+    place() for something on the stage, and put() for a sound that says where it is in its options."""
 
     def __init__(self, ears):
         self.ears = ears

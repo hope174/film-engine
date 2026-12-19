@@ -300,23 +300,39 @@ def check(script):
     _check(script, SoundFinder(script.path.parent))
 
 
+def placed_in_3d(work, warn):
+    """Do some work that needs a placer, work(placer), in 3D. If OpenAL fails, warn(why) is called and
+    the work is done again from the start with the old, deprecated panning."""
+    problem = openal3d.works_here()
+    if not problem:
+        try:
+            with openal3d.Ears() as ears:
+                return work(openal3d.Placer(ears))
+        except openal3d.OpenALError as e:
+            problem = str(e)
+    warn(problem)
+    return work(effects.OldPlacer())
+
+
 def render(script, output_base, formats, say=print):
     """Make the film. output_base is the file path without an ending. Returns (paths, seconds)."""
-    if script.sound_3d:
-        problem = openal3d.works_here()
-        if not problem:
-            try:
-                with openal3d.Ears() as ears:
-                    return _render(script, output_base, formats, say, openal3d.Placer(ears), "3D sound, for headphones")
-            except openal3d.OpenALError as e:
-                problem = str(e)
-        say(f"3D sound doesn't work on this computer, so this film uses ordinary sound. {problem}")
-        return _render(script, output_base, formats, say, effects.Placer(),
-                       "Ordinary sound, because 3D sound did not work on this computer")
-    return _render(script, output_base, formats, say, effects.Placer())
+    for notice in script.notices:
+        say(notice)
+    warnings = []
+
+    def warn(problem):
+        warnings.append("Warning: OpenAL did not work, so this film was made with the old left and right sound instead "
+                        f"of 3D. {problem}")
+        say(warnings[0])
+
+    made = placed_in_3d(lambda placer: _render(script, output_base, formats, say, placer, "".join(warnings)
+                                               or "3D sound, for headphones"), warn)
+    if warnings:
+        say(warnings[0])  # again at the end, where it won't be missed
+    return made
 
 
-def _render(script, output_base, formats, say, placer, kind=""):
+def _render(script, output_base, formats, say, placer, kind):
     film_dir = script.path.parent
     finder = SoundFinder(film_dir)
     cast_voices = _check(script, finder)
@@ -569,7 +585,7 @@ def _render(script, output_base, formats, say, placer, kind=""):
     written = [audio.save(mix, Path(f"{output_base}.{fmt}"), title=script.title) for fmt in formats]
     timeline_path = Path(f"{output_base} - timeline.txt")
     timeline_path.write_text(
-        f"{script.title}\nLength {_fmt_time(total)}\n" + (f"{kind}\n" if kind else "") + "\n" + "\n".join(log + check_lines) + "\n", encoding="utf-8")
+        f"{script.title}\nLength {_fmt_time(total)}\n" + f"{kind}\n" + "\n" + "\n".join(log + check_lines) + "\n", encoding="utf-8")
     return list(dict.fromkeys(written)), total
 
 

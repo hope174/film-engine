@@ -126,7 +126,7 @@ def stage_names(text, script_path, line_number=None):
 
 def voice_sample(voice, text="", style=""):
     """Make a short sample of a voice, with optional styles. Returns the file's path."""
-    from . import effects, tts, voices
+    from . import effects, render, tts, voices
     from .paths import CACHE_DIR
     from .script import OptionError, parse_options
 
@@ -138,7 +138,8 @@ def voice_sample(voice, text="", style=""):
         raise FilmError(str(e))
     request = (text, full, opts.rate, opts.pitch, opts.feeling)
     clip = effects.apply(audio.load(tts.synthesize([request])[request]), opts.effects)
-    clip = effects.position(clip, opts.angle, opts.distance, opts.movement) * opts.gain
+    clip = render.placed_in_3d(lambda placer: placer.put(clip, opts), 
+                               lambda problem: print(f"Warning: OpenAL did not work, so this uses the old sound. {problem}")) * opts.gain
     return audio.save(clip, CACHE_DIR / "try-a-voice.mp3")
 
 

@@ -185,15 +185,14 @@ To hear a description of where everyone is at any line, press F2 in Film Maker.
 
 3D SOUND FOR HEADPHONES
 
-    3D sound: on
-With this line near the top, the film copies what a real head and ears do to sound, so behind,
-to the side and above are much clearer. It is made for headphones, and can sound odd on speakers.
-Anyone straight ahead sounds just as they do without it. It never adds echo.
+Every film copies what a real head and ears do to sound, so behind, to the side and above are
+clear. It is made for headphones, and can sound odd on speakers. It never adds echo.
+You don't need to turn it on. Older scripts may have a line about 3D sound, which you can take out.
     [sound: smoke alarm, overhead]
 above, overhead and below set the height, or use up 30 for an exact angle.
 
 Sounds can also travel, and have a size:
-    past left to right, past right to left     go by in a straight line, such as a car. In 3D, the
+    past left to right, past right to left     go by in a straight line, such as a car. The
     past front to back, past back to front     pitch drops as it goes past, as it does in real life.
                    mph 40 sets the speed, distance how near it comes, and up 75 takes it overhead.
     circling       goes round your head, such as a bee. every 3 means three seconds each time round.
@@ -201,8 +200,8 @@ Sounds can also travel, and have a size:
     wide, all around   a big sound, such as thunder or rain. size 90 sets it in degrees.
 Give a journey a length, such as length 10. A steady sound that is shorter than that is repeated.
 
-The engine tries 3D sound out before using it. If a computer can't manage it, the film is made
-with ordinary sound, and it tells you. The Film menu in Film Maker turns it on or off.
+The engine tries 3D sound out before using it. If a computer can't manage it, the film is made with
+the old left and right sound instead, and you get a warning. The old sound is never used otherwise.
 
 
 DOING THINGS AGAIN

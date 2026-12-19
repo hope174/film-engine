@@ -90,7 +90,8 @@ These English voices are known to exist and sound distinct. Use the short name i
   `[door:]`, `[emitter:]` and `at`. Then lines need no angle or distance. See `Syntax.txt`, from PLACES AND
   SPOTS on. `filmengine\run.bat where <film-name> <line>` says where everyone is after that line. Use
   `[action:]` and `[do: ..., 6 times]` for anything that happens an exact number of times.
-- `3D sound: on` near the top gives headphone 3D. Only add it when the user asks for it.
+- Every film is made in 3D for headphones. If `make` prints a line starting `Warning: OpenAL`, the old
+  stereo sound was used instead, so tell the user.
 - Use `[pause 1]` to `[pause 3]` between scenes, and end with `[stop all, fade out 4]`.
 - Spoken text is read literally. Write numbers, abbreviations and symbols the way they should be
   said, such as "Doctor Hale" rather than "Dr. Hale". Never put styles after the colon.

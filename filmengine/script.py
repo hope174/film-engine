@@ -110,7 +110,7 @@ POSITION_WORDS = {
     "back left": -135, "back right": 135,
 }
 SIZE_WORDS = {"wide": 120, "all around": 360}   # how much of the space around you a sound fills
-HEIGHT_WORDS = {"above": 60, "overhead": 80, "below": -40}   # only heard in films with 3D sound
+HEIGHT_WORDS = {"above": 60, "overhead": 80, "below": -40}   # only heard in 3D
 DISTANCE_WORDS = {"close": 0.6, "near": 0.6, "very close": 0.35, "nearby": 0.8}
 MOVEMENTS = {
     "move left to right": "left to right", "left to right": "left to right",
@@ -415,7 +415,7 @@ class Script:
     gap: float = 0.5
     ending: float = 3.0
     formats: list = field(default_factory=lambda: ["ogg"])
-    sound_3d: bool = False   # place sounds with OpenAL, for headphones
+    notices: list = field(default_factory=list)   # things to tell the writer that aren't mistakes
     sources: list = field(default_factory=list)   # the expand.Source of each event
     avoid: dict = field(default_factory=dict)     # what not to use -> what to use instead, or ""
 
@@ -618,8 +618,10 @@ def _apply_setting(script, key, value, number):
         setattr(script, key, float(match.group(1)))
     elif key == "3d sound":
         if value.lower() not in ("on", "yes", "off", "no"):
-            raise OptionError("3D sound can be on or off, like  3D sound: on")
-        script.sound_3d = value.lower() in ("on", "yes")
+            raise OptionError("3D sound is always on now, so this line isn't needed. You can take it out.")
+        if value.lower() in ("off", "no"):  # older scripts may still have this line
+            script.notices.append("This script says 3D sound: off, but the old sound has been retired, so the film is made in "
+                                  "3D. You can take that line out.")
     elif key == "format":
         words = re.split(r"[\s,]+|\band\b", value.lower().replace(".", " "))
         formats = [w for w in words if w]
