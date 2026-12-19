@@ -22,6 +22,7 @@ from .voices import SAPI_PREFIX
 
 MAX_AT_ONCE = 4
 RETRIES = 5  # the voice service sometimes drops a request; waiting and asking again fixes it
+SILENT_RETRIES = 15  # it also sometimes sends back silence for a line that works the next time
 
 
 def _clamp(value, low, high):
@@ -47,17 +48,22 @@ async def _speak(text, voice, rate, pitch, path, gate):
     rate_s, pitch_s = speech_settings(rate, pitch)
     async with gate:
         last_error = None
-        for attempt in range(RETRIES):
+        failures = silences = 0
+        while failures < RETRIES:
             temp = path.with_suffix(".part")
             try:
                 await edge_tts.Communicate(text, voice, rate=rate_s, pitch=pitch_s).save(str(temp))
                 os.replace(temp, path)
                 return None
             except edge_tts.exceptions.NoAudioReceived:
-                return f'The voice made no sound for "{text}". Check the line has real words in it.'
+                silences += 1
+                if silences >= SILENT_RETRIES or not any(c.isalnum() for c in text):
+                    return f'The voice made no sound for "{text}". Check the line has real words in it.'
+                await asyncio.sleep(0.5)
             except Exception as e:  # network trouble: wait and try again
                 last_error = e
-                await asyncio.sleep(2.0 * (attempt + 1))
+                failures += 1
+                await asyncio.sleep(2.0 * failures)
             finally:
                 if temp.exists():
                     temp.unlink()
