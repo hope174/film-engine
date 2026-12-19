@@ -55,6 +55,8 @@ def main():
     failures = 0
     with tempfile.TemporaryDirectory() as tmp:
         (Path(tmp) / "house.txt").write_text("[place: Hallway]\n", encoding="utf-8")  # for the [use: house] example
+        (Path(tmp) / "cottage map.txt").write_text(
+            (ROOT / "examples" / "the-cottage" / "cottage map.txt").read_text(encoding="utf-8"), encoding="utf-8")
         for name in ("Foot_Wood_ShoesWalk01", "Foot_Wood_ShoesWalk02"):  # so this works without a sound library
             audio.save(audio.silence(0.1), Path(tmp) / "sounds" / f"{name}.wav")
         for label, lines in blocks(text):

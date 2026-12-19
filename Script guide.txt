@@ -242,6 +242,59 @@ The engine tries 3D sound out before using it. If a computer can't manage it, th
 the old left and right sound instead, and you get a warning. The old sound is never used otherwise.
 
 
+MAPS OF WHOLE BUILDINGS
+
+A map is a text file that describes a building in plain words and real measurements. The engine works
+out where everything is, so nobody has to calculate an angle. Put  [map: cottage]  in the script to use
+cottage map.txt. There is a whole example in examples/the-cottage. It starts like this:
+
+    Map: The Cottage
+    Scale: 5 feet
+    Walls: 3 inches thick
+
+    Room: Kitchen
+    Size: 14 feet wide, 12 feet deep
+    Stove: front wall, middle
+    Sink: left of the stove
+    Table: in the middle, 2 feet from the back wall
+    Doorway: kitchen doorway, right wall, to Hallway
+
+Picture standing in the room, facing its front wall. Front is ahead of you, and back is behind you.
+
+Scale says how many feet a film distance of 1 stands for. A smaller number makes the building sound
+bigger. Measurements can be in feet, inches or metres.
+
+A room needs a Size. It can also have a Floor, with a set of footsteps, a Reverb, and  Listen from,
+which is where we hear the room from. That is the middle unless you say otherwise.
+
+Anything else is a thing in the room. Say where it is, such as  front wall,  left corner,  middle,
+3 feet from the left wall,  right of the stove,  or  1 foot behind the table.  Distances go to its
+nearest edge. Common furniture has a usual size, or you can write  4 feet wide, 2 feet deep, 3 feet high.
+Along a side wall, wide is still how long it is along the wall. Chairs and couches can be sat on,
+and beds can be lain on. For anything else, add  seat  or  bed.
+
+    Spot: burner, on the stove, left side
+    Rug: blue rug, in the middle, 6 feet wide, 4 feet deep, floor Foot_Carpet_ShoesWalk
+    Cut out: back right corner, 4 feet wide, 4 feet deep     makes an L-shaped room
+    Door: front door, right wall, to porch, opens door-open, closes door-close
+    Doorway: office doorway, front wall, to Office, 2 feet from its left wall
+
+Doors join the rooms together, and that is how the engine knows where each room is. A Doorway is
+always open. Words with  its  say where the door is in the other room. Without them, it is in the
+middle of the wall.
+
+Everything that isn't a seat or a bed gets a place to stand, such as  front of the stove.
+Lines in square brackets, such as an emitter, can go in a map too.
+
+To hear a map described, and to have it checked for things that overlap or block a door, use these:
+
+    filmengine\run.bat map cottage
+    filmengine\run.bat map cottage --from stove             what is around the stove
+    filmengine\run.bat map cottage --from bed --to stove    the way from one to the other
+
+A map is all on one floor for now. Stairs can't be described yet.
+
+
 WHOSE EARS
 
 The shape of your head and ears is how you tell front from behind. Films copy a head that suits most

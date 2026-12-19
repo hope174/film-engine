@@ -559,7 +559,7 @@ def source_problem(source, message, lines=None):
 
 def _only_describes(event, source):
     """A shared file sets things up. It can't make anything happen except inside its actions."""
-    if isinstance(event, Cue) and event.action in ("place", "walls", "object", "spot", "door", "emitter", "feet", "avoid", "reverb"):
+    if isinstance(event, Cue) and event.action in ("place", "walls", "object", "area", "spot", "door", "emitter", "feet", "avoid", "reverb"):
         event.defining = True
         return event
     raise OptionError("A shared file can only describe things: the cast, places, walls, objects, spots, doors, emitters, feet, reverb, "
@@ -749,14 +749,14 @@ def _parse_bracket(inner, number):
 
 # ---------------------------------------------------------------- the stage
 
-CUE = re.compile(r"^(place|walls|object|pose|face|spot|door|emitter|feet|put|move|start|listener|follow|open|close|avoid|reverb|ears)\b\s*:?\s*(.*)$",
+CUE = re.compile(r"^(place|walls|object|area|pose|face|spot|door|emitter|feet|put|move|start|listener|follow|open|close|avoid|reverb|ears)\b\s*:?\s*(.*)$",
                  re.IGNORECASE)
 CLAUSE = re.compile(r"^(to|at|from|near|sound|floor|opens|closes|with|use)\s+(?:the\s+)?(.+)$", re.IGNORECASE)
 # Which named parts each cue takes.
 CUE_WORDS = {
     "place": {"from", "near", "floor"}, "spot": set(), "door": {"to", "opens", "closes"},
     "emitter": {"sound", "at"}, "feet": set(), "put": {"at", "to"}, "move": {"to", "at", "with"},
-    "walls": set(), "object": set(), "pose": set(), "face": {"to", "at"},
+    "walls": set(), "object": set(), "area": {"floor"}, "pose": set(), "face": {"to", "at"},
     "start": set(), "listener": set(), "follow": set(), "open": set(), "close": set(), "avoid": {"use"},
 }
 # Measurements that go with each cue. ahead, back, left and right say how far from the middle of the place.
@@ -764,7 +764,7 @@ ASIDE = ("left", "right", "ahead", "front", "back")
 MEASURE = re.compile(r"^(width|depth|height|turned|left|right|ahead|front|back)\s+([+-]?\d+(?:\.\d+)?)$")
 CUE_SIZES = {
     "place": ASIDE, "spot": ASIDE + ("height",), "door": ASIDE + ("width",), "walls": ASIDE, "put": ASIDE, "move": ASIDE,
-    "object": ASIDE + ("width", "depth", "height", "turned"), "emitter": ASIDE,
+    "object": ASIDE + ("width", "depth", "height", "turned"), "emitter": ASIDE, "area": ASIDE + ("width", "depth", "turned"),
 }
 POSES = {"stand": "standing", "standing": "standing", "sit": "sitting", "sitting": "sitting", "lie": "lying",
          "lying": "lying", "lying down": "lying"}
@@ -772,6 +772,7 @@ KINDS = {"seat": "seat", "chair": "seat", "bed": "bed", "solid": "solid"}
 CUE_EXAMPLES = {
     "place": "[place: Kitchen]", "walls": "[walls: left 1.5, right 1.5, ahead 1.2, back 1.5]",
     "object": "[object: table, right 0.5, back 0.8, width 0.9, depth 0.5, height 0.75]",
+    "area": "[area: rug, ahead 0.5, width 1.2, depth 0.8, floor Foot_Carpet_ShoesWalk]",
     "pose": "[pose: Mara, sitting]", "face": "[face: Mara to Keeper]", "spot": "[spot: sink, angle -30, distance 0.9]",
     "door": "[door: front door, to porch, angle 35, distance 3]",
     "emitter": "[emitter: fridge, sound fridge-hum, angle -50, distance 1.4]", "feet": "[feet: Mara, Foot_Wood_BareWalk]",
@@ -801,7 +802,7 @@ def _parse_cue(action, rest, number):
         return Cue(action, _known_head(rest), Options(), number)
     if action == "reverb":
         return _parse_reverb(parts, number)
-    if action in ("place", "object", "spot", "door", "emitter") and (re.search(r"[{}=:()]|\band\b", name, re.IGNORECASE)):
+    if action in ("place", "object", "area", "spot", "door", "emitter") and (re.search(r"[{}=:()]|\band\b", name, re.IGNORECASE)):
         raise OptionError(f'"{name}" can\'t be used as a name. Leave out the word "and" and any symbols.')
     if action == "feet":
         if len(parts) != 2 or not parts[1]:

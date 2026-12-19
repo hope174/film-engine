@@ -5,6 +5,9 @@
     python -m filmengine make <film> --lines 40 60      make only some lines of the script
     python -m filmengine check <film>       look for mistakes without making anything
     python -m filmengine where <film> [line]  say where everyone is after a line of the script
+    python -m filmengine map <map>          describe a map in words, and look for mistakes in it
+    python -m filmengine map <map> --from stove           what is around something
+    python -m filmengine map <map> --from bed --to stove  the way from one thing to another
     python -m filmengine sound-check        see if 3D sound works on this computer
     python -m filmengine ears [name]        list the heads films can be heard through, or choose one
     python -m filmengine new <name>         start a new film from the template
@@ -75,6 +78,12 @@ def cmd_where(args):
     from .films import describe_stage
 
     print(describe_stage(find_script(args.film), args.line))
+
+
+def cmd_map(args):
+    from .films import describe_map
+
+    print(describe_map(args.map, args.start, args.end))
 
 
 def cmd_sound_check(args):
@@ -240,7 +249,7 @@ def cmd_words(args):
         ("Ears, in [ears: ...] or Ears:", heads()),
         ("Kinds of object", ["seat", "bed"]),
         ("Poses", ["standing", "sitting", "lying"]),
-        ("Script tools", ["[use: house]", "[set: name = value]", "[repeat 3]", "[action: name, word]",
+        ("Script tools", ["[use: house]", "[map: house]", "[set: name = value]", "[repeat 3]", "[action: name, word]",
                           "[do: name, word = value, 3 times, nowait]", "[end]"]),
         ("Built-in sounds", builtin_sounds.BUILTIN),
     ]
@@ -278,6 +287,12 @@ def main(argv=None):
     p.add_argument("film")
     p.add_argument("line", nargs="?", type=int, help="the line number; leave it out for the end of the film")
     p.set_defaults(func=cmd_where)
+
+    p = sub.add_parser("map", help="describe a map in words, and look for mistakes in it")
+    p.add_argument("map", help="the name of the map, such as  house map")
+    p.add_argument("--from", dest="start", help="say what is around this, or where to walk from")
+    p.add_argument("--to", dest="end", help="where to walk to")
+    p.set_defaults(func=cmd_map)
 
     p = sub.add_parser("sound-check", help="see if 3D sound works on this computer (silent)")
     p.add_argument("--inside", action="store_true", help=argparse.SUPPRESS)

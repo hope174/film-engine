@@ -1,0 +1,26 @@
+# A short visit to a house that is described by a map.
+Title: The Cottage
+
+Narrator = Ryan
+Mara = Sonia
+Keeper = Guy
+
+[map: cottage]
+
+Scene: The Kitchen
+[place: Kitchen]
+[put: Mara at front of the stove]
+[put: Keeper at porch]
+[follow: Mara]
+Narrator: Mara was standing at the stove when the keeper knocked.
+[sound: knock, at front door]
+Mara: Coming!
+[move: Mara to front door]
+[open: front door]
+Keeper: Good evening. I smelled soup.
+Mara: Then you had better come in.
+[move: Keeper to chair, nowait]
+Mara: Mind the table.
+
+[pause 1]
+[stop all, fade out 3]

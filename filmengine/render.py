@@ -282,6 +282,8 @@ def _apply_cue(cue, world, t, playing=()):
     elif cue.action == "object":
         world.add_thing(name, opts.angle, opts.distance, words.get("kind", "solid"),
                         *(cue.sizes.get(size) for size in ("width", "depth", "height", "turned")))
+    elif cue.action == "area":
+        world.add_area(name, opts.angle, opts.distance, words.get("floor"), *(cue.sizes.get(size) for size in ("width", "depth", "turned")))
     elif cue.action == "reverb":
         world.set_reverb(words["room"], t)
     elif cue.action == "pose":
@@ -875,12 +877,19 @@ _CHANNEL_NAMES = ("music", "ambience", "background")
 
 def _move_steps(event, walked, finder, start, turn):
     """The footsteps of a move. Like _walk, but the stage says where each one is heard from."""
-    if not walked.sound:
+    if not walked.sound and not walked.floors:
         return []
     opts = event.options
     rng = random.Random(zlib.crc32(f"{walked.sound}:{event.line_number}:{turn}".encode()))
     clips = []
-    for i, name in enumerate(_step_order(finder.steps(walked.sound), walked.steps, rng)):
+    if walked.floors:   # each step sounds like what it lands on
+        orders = {floor: iter(_step_order(finder.steps(floor), walked.steps, rng)) for floor in dict.fromkeys(walked.floors) if floor}
+        order = [next(orders[floor]) if floor else None for floor in walked.floors]
+    else:
+        order = _step_order(finder.steps(walked.sound), walked.steps, rng)
+    for i, name in enumerate(order):
+        if name is None:
+            continue
         clip = audio.trim(finder.find(name), opts.skip, opts.length)
         clip = effects.apply(clip, opts.effects) * opts.gain * rng.uniform(0.85, 1.1)
         when = start + i * walked.pace + (rng.uniform(-0.04, 0.04) * walked.pace if i else 0.0)

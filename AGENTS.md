@@ -98,6 +98,9 @@ These English voices are known to exist and sound distinct. Use the short name i
   Follow with `[follow: X]`, so every voice moves as people walk. Use `[follow: X, closely]` only while X keeps still, and put
   the spots people walk between on different sides, since front right and behind right sound alike. `[walls:]` and `[object:]` give a place real shapes, `[face:]` turns someone and `[pose:]` sits them down. Use
   `[action:]` and `[do: ..., 6 times]` for anything that happens an exact number of times.
+- A whole building is easiest as a map: a text file in plain words, with sizes in feet, brought in with `[map: name]`.
+  See MAPS OF WHOLE BUILDINGS in `Script guide.txt`. `filmengine\run.bat map <name>` describes it and checks it, and
+  `--from stove` or `--from bed --to stove` says what is around something or how to walk there. Run it after changing a map.
 - Every film is made in 3D for headphones. If `make` prints a line starting `Warning: OpenAL`, the old
   stereo sound was used instead, so tell the user.
 - Give a place `[reverb: ...]` when the real place would have it, such as a hallway, bathroom, stairwell or church. Use the

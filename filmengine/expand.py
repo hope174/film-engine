@@ -1,6 +1,7 @@
 """The parts of the script language that work on whole lines, before anything else is read.
 
     [use: house]                     bring in the lines of house.txt
+    [map: house]                     bring in the rooms of a map, see maps.py
     [set: far away = distance 3.5]   name a value, used later as {far away}
     [repeat 3] ... [end]             do some lines several times
     [action: serve, what] ... [end]  name some lines, with words to fill in
@@ -15,11 +16,12 @@ import re
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from .maps import compile_map
 from .paths import FILMS_DIR
 
 MOST_LINES = 20000
 MOST_DEPTH = 20
-COMMAND = re.compile(r"^\[\s*(use|set|repeat|action|do|end)\b\s*:?\s*(.*?)\s*\]$", re.IGNORECASE)
+COMMAND = re.compile(r"^\[\s*(use|map|set|repeat|action|do|end)\b\s*:?\s*(.*?)\s*\]$", re.IGNORECASE)
 TIMES = re.compile(r"^(?:repeat\s+)?(\d+)(?:\s*(?:times|time|x))?$")
 DELAY = re.compile(r"^delay\s*:?\s*(\d+(?:\.\d+)?)\s*(?:s|sec|secs|second|seconds)?$")
 HOLE = re.compile(r"\{([^{}]*)\}")
@@ -72,6 +74,7 @@ class Expander:
         self.actions = {}
         self.out = []
         self.used = set()
+        self.plans = []             # the maps.Plan of every map that was brought in
         self.full = False
 
     def run(self, lines):
@@ -123,6 +126,8 @@ class Expander:
                     values[_plain(name)] = self._fill(replace(source, text=value.strip()), values)
             elif command == "use":
                 self._use(source, rest, values, depth)
+            elif command == "map":
+                self._map(source, self._fill(replace(source, text=rest), values), values, depth)
             elif command == "do":
                 self._do(source, self._fill(replace(source, text=rest), values), values, depth)
 
@@ -188,6 +193,25 @@ class Expander:
         self._lines([Source(text, source.number, source.called_from, path.name, i)
                      for i, text in enumerate(lines, 1)], values, depth + 1)
         self._emit(Source("", source.number, source.called_from))  # nothing runs on from the file's last line
+
+    def _map(self, source, name, values, depth):
+        name = name.strip()
+        path = (find_shared(f"{name} map", self.script_path) or find_shared(name, self.script_path)) if name else None
+        if path is None:
+            self.problem(source, f'I can\'t find a map called "{name}". Put {name or "it"}.txt beside the script, '
+                         "or in the films folder.")
+            return
+        if path in self.used:
+            return
+        self.used.add(path)
+
+        def written(number, text):
+            return Source(text, source.number, source.called_from, path.name, number)
+
+        lines, plan = compile_map(self.read_text(path).splitlines(),
+                                  lambda number, message: self.problem(written(number, ""), message))
+        self.plans.append(plan)
+        self._lines([written(number, text) for number, text in lines], values, depth + 1)
 
     def _do(self, source, rest, values, depth):
         parts = [p.strip() for p in rest.split(",")]

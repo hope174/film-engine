@@ -4,7 +4,7 @@ import difflib
 from pathlib import Path
 
 from . import audio
-from .errors import FilmError, ScriptErrors
+from .errors import FilmError, ScriptErrors, ScriptProblem
 from .paths import FILMS_DIR, TEMPLATE
 
 
@@ -99,6 +99,35 @@ def describe_stage(script_path, line_number=None):
     if problems:
         raise ScriptErrors(problems)
     return "\n".join(world.describe(world.time, sorted(world.playing.values())))
+
+
+def describe_map(name, start=None, end=None):
+    """A map in words: its rooms, what is around one thing in it, or the way from one thing to another."""
+    from . import maps
+    from .expand import find_shared
+    from .script import read_text
+
+    given = Path(name.strip().strip('"'))
+    path = given if given.is_file() else find_shared(f"{name} map", FILMS_DIR / "map" / "script.txt") or find_shared(
+        name, FILMS_DIR / "map" / "script.txt")
+    if path is None:
+        raise FilmError(f'I can\'t find a map called "{name}". Maps are text files in the films folder or in film notes.')
+    lines = read_text(path).splitlines()
+    problems = []
+    plan = maps.read_map(lines, lambda number, message: problems.append(ScriptProblem(number, lines[number - 1], message)))
+    if problems:
+        raise ScriptErrors(sorted(problems, key=lambda p: p.line_number))
+    try:
+        if start and end:
+            return "\n".join(maps.way(plan, start, end))
+        if start or end:
+            return "\n".join(maps.view(plan, start or end))
+    except maps.MapError as e:
+        raise FilmError(str(e))
+    out = maps.tour(plan)
+    notes = maps.survey(plan)
+    out += ["", "Worth checking:"] + [f"Line {number}: {words}" for number, words in notes] if notes else ["", "No problems found in the map."]
+    return "\n".join(out)
 
 
 def stage_names(text, script_path, line_number=None):

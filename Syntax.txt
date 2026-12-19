@@ -258,6 +258,35 @@ Wrong:
     (It can be standing, sitting or lying.)
 
 
+MAPS
+
+A map describes a whole building in plain words, in its own text file. The engine works out every position.
+map brings in all its rooms at once. The file can be beside the script, or in the films folder.
+[map: cottage] finds cottage map.txt or cottage.txt. Script guide.txt shows how to write one.
+Anything people use gets a place to stand, such as front of the stove.
+Right:
+    [map: cottage]
+    [place: Kitchen]
+    [put: Mara at front of the stove]
+    [move: Mara to bedroom door]
+Wrong:
+    [map: castle]
+    (There is no file called castle map.txt or castle.txt.)
+
+
+RUGS
+
+area is part of a floor that sounds different to walk on, such as a rug. Footsteps change as people cross it.
+They also change from room to room, if each place has its own floor. feet, or with, overrides the floor.
+Right:
+    [place: Kitchen, floor Foot_Wood_ShoesWalk]
+    [area: rug, ahead 0.5, width 1.2, depth 0.8, floor Foot_Wood_ShoesWalk]
+Wrong:
+    [place: Kitchen]
+    [area: rug, ahead 0.5]
+    (Say what its floor sounds like.)
+
+
 PEOPLE WHO MOVE
 
 put places someone with no footsteps. move walks them there, and their voice goes with them.

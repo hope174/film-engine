@@ -54,6 +54,7 @@ class Place:
     walls: tuple | None = None                    # (left, right, back, front) from the origin
     things: dict = field(default_factory=dict)    # lower case name -> shapes.Thing, placed from the origin
     reverbs: list = field(default_factory=list)   # [(time, reverb.Room or None)], how the place answers sounds
+    areas: dict = field(default_factory=dict)     # lower case name -> (shapes.Thing, floor), such as a rug
 
 
 @dataclass
@@ -97,6 +98,7 @@ class Walked:
     pace: float
     sound: str | None
     target: str
+    floors: list | None = None      # the footsteps of each step, when the floor changes on the way
 
 
 def polar(angle, distance):
@@ -335,6 +337,26 @@ class World:
         p.spots[key] = (x, y)
         p.heights.pop(key, None)
         p.high.pop(key, None)
+
+    def add_area(self, name, angle, distance, floor, width=None, depth=None, turned=None):
+        """Part of a floor that sounds different to walk on, such as a rug."""
+        place = self._need_place("area")
+        key = self._named(name, "area")
+        if not floor:
+            raise StageError(f"Say what footsteps sound like there, such as  [area: {name}, width 1, depth 0.6, floor Foot_Carpet_ShoesWalk]")
+        if (width or 1) <= 0 or (depth or 1) <= 0:
+            raise StageError("An area needs a width and depth above zero.")
+        x, y = (0.0, 0.0) if angle is None and distance is None else polar(angle or 0.0, 1.0 if distance is None else distance)
+        self._check_fits(place, name, (x, y))
+        rug = shapes.Thing(self.spoken(key), x, y, width or 1.2, depth or 0.8, 0.0, turned or 0.0, "area")
+        self.places[place].areas[key] = (rug, floor)
+        self.places[place].spots.setdefault(key, (x, y))
+
+    def floor_at(self, place, point):
+        """What footsteps sound like at a point on the stage."""
+        p = self.places[place]
+        inside = point[0] - p.origin[0], point[1] - p.origin[1]
+        return next((floor for rug, floor in reversed(list(p.areas.values())) if rug.holds(inside)), p.floor)
 
     def add_spot(self, name, angle, distance, up=None, high=None):
         place = self._need_place("spot")
@@ -589,7 +611,13 @@ class World:
         if key in self.facing and self.facing[key][-1][1] in ("angle", "at"):
             self._set_facing(key, "front", None, t)
         floor = self.places[start_place].floor or self.places[place].floor
-        return Walked(key, steps, pace, sound or self.feet.get(key) or floor, name)
+        floors = None
+        if not sound and key not in self.feet:
+            when = [t + i * pace for i in range(steps)]
+            floors = [self.floor_at(self.place_of(key, w), self.position_of(key, w)) or floor for w in when]
+            if len(set(floors)) == 1:
+                floor, floors = floors[0], None
+        return Walked(key, steps, pace, sound or self.feet.get(key) or floor, name, floors)
 
     def _walk_to(self, key, place, start, goal, t):
         """The points to walk through inside one place, without the first."""

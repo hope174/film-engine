@@ -1,0 +1,28 @@
+# A small house, as an example of a map. The script beside this one uses it with  [map: cottage]
+# To hear it described, run:  filmengine\run.bat map "examples/the-cottage/cottage map.txt"
+
+Map: The Cottage
+Scale: 5 feet
+Walls: 3 inches thick
+
+Room: Kitchen
+Size: 14 feet wide, 12 feet deep
+Stove: front wall, middle
+Sink: left of the stove
+Fridge: front wall, left corner
+Counter: right of the stove
+Table: in the middle, 2 feet from the back wall
+Chair: left of the table
+Doorway: kitchen doorway, right wall, to Hallway
+
+Room: Hallway
+Size: 10 feet wide, 4 feet deep
+Reverb: hallway
+Door: bedroom door, front wall, 2 feet from the right wall, to Bedroom, 3 feet from its left wall, opens click, closes thud
+Door: front door, right wall, to porch, opens click, closes thud
+
+Room: Bedroom
+Size: 12 feet wide, 11 feet deep
+Bed: front wall, middle
+Dresser: left wall, 2 feet from the front wall
+Cut out: back right corner, 4 feet wide, 4 feet deep

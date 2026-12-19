@@ -60,6 +60,9 @@ example doesn't behave as labelled. Run it after any change to the script format
    `expand.py` runs first. It works out `[use:]`, `[set:]`, `[repeat]`, `[action:]` and `[do:]`, and returns a
    flat list of `Source` lines that remember where they were written, for problem messages. `[do: ..., nowait]`
    is wrapped in `SideStart` and `SideEnd`, which give it its own time cursor.
+   `[map:]` is handled there too: `maps.py` reads a building described in plain words and compiles it into ordinary
+   `[place:]`, `[walls:]`, `[object:]`, `[spot:]`, `[door:]` and `[area:]` lines, so the stage knows nothing about maps.
+   Rooms are positioned through their doors, starting from the first room. `survey`, `tour`, `view` and `way` serve the `map` command.
    Stage lines such as `[place:]` and `[move:]` become `Cue` events.
 2. `render.py` resolves voices (`voices.py`) and sounds (`SoundFinder`), synthesises every line
    (`tts.py`, cached in `.cache/speech/` by voice, text, rate and pitch), then walks the events
