@@ -8,8 +8,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+from scipy.signal import butter, sosfiltfilt
 
-from . import audio, builtin_sounds, effects, local_voices, mixcheck, openal3d, stage, tts, voices
+from . import audio, builtin_sounds, effects, local_voices, loudness, mixcheck, openal3d, stage, tts, voices
 from .audio import SAMPLE_RATE
 from .errors import FilmError, ScriptErrors, ScriptProblem
 from .paths import SHARED_SOUNDS_DIR, SOUND_FOLDERS_FILE
@@ -18,7 +19,10 @@ from .script import (Cue, Line, Options, Pause, Scene, SideEnd, SideStart, Sound
 from .stage import StageError, World
 
 DEFAULT_STOP_FADE = 1.0
-DUCK_LEVEL = 0.35  # music under speech drops to this share of its volume
+# Music under speech drops to this share of its volume. The part of it where words are drops further, so
+# words are clear and the music still sounds full. Overall it is about 9 dB.
+DUCK_LEVEL, DUCK_WORDS = 0.45, 0.22
+WORDS = (300, 4000)  # Hz
 RECORDING_FOLDERS = ("voice", "recordings")
 WALK_STEPS = 6       # footsteps in a walk when the script doesn't say
 WALK_PACE = 0.55     # seconds between footsteps
@@ -550,7 +554,12 @@ def _render(script, output_base, formats, say, placer, kind):
     n = int(np.ceil(total * SAMPLE_RATE)) + 1
     mix = np.zeros((n, 2), dtype=np.float32)
     for p in placed:
-        _add(mix, p.audio, p.start)
+        if p.kind == "speech":
+            _add(mix, p.audio, p.start)
+    voices_only = mix.copy()
+    for p in placed:
+        if p.kind != "speech":
+            _add(mix, p.audio, p.start)
     duck = _duck_envelope(speech_spans, n)
     beds = []
     for item in finished:
@@ -586,16 +595,16 @@ def _render(script, output_base, formats, say, placer, kind):
         beds.append((start, clip, item.name, "sound" if item.channel not in _CHANNEL_NAMES else item.channel, ducked))
         if ducked:
             i = int(start * SAMPLE_RATE)
-            clip = clip * duck[i:i + len(clip)][:, None]
+            clip = _dip(clip, duck[i:i + len(clip)])
         _add(mix, clip, start)
 
-    peak = float(np.abs(mix).max())
-    scale = 0.89 / peak if peak > 0 else 1.0  # about -1 dB: as loud as possible without clipping
+    scale = loudness.film_gain(voices_only, mix)
+    mix *= scale
+    mix, held_down = loudness.limit(mix)
     check_lines = mixcheck.report(
         [(p.start, p.audio, p.label, p.scene) for p in placed if p.kind == "speech"],
         [(p.start, p.audio, p.label, p.scene) for p in placed if p.kind == "sound"],
-        beds, mix, scale, total, script.ending, notes)
-    mix *= scale
+        beds, mix, held_down, total, script.ending, notes)
 
     written = [audio.save(mix, Path(f"{output_base}.{fmt}"), title=script.title) for fmt in formats]
     timeline_path = Path(f"{output_base} - timeline.txt")
@@ -768,7 +777,7 @@ def _add(mix, clip, start):
 
 
 def _duck_envelope(spans, n):
-    """1.0 when nobody speaks, DUCK_LEVEL while someone speaks, with smooth changes."""
+    """0 when nobody speaks, 1 while someone speaks, with smooth changes."""
     block = SAMPLE_RATE // 100  # 10 ms steps
     blocks = n // block + 2
     speaking = np.zeros(blocks)
@@ -776,8 +785,16 @@ def _duck_envelope(spans, n):
         speaking[int(start * 100):int(end * 100) + 1] = 1.0
     kernel = np.ones(30) / 30  # changes take about 0.3 seconds
     smooth = np.clip(np.convolve(speaking, kernel, mode="same") * 2, 0, 1)
-    levels = 1.0 - (1.0 - DUCK_LEVEL) * smooth
-    return np.repeat(levels, block)[:n].astype(np.float32)
+    return np.repeat(smooth, block)[:n].astype(np.float32)
+
+
+def _dip(clip, speaking):
+    """Music made to leave room for speech: quieter, most of all where words are."""
+    if not speaking.any() or len(clip) < 100:
+        return clip
+    words = sosfiltfilt(butter(2, WORDS, btype="bandpass", fs=SAMPLE_RATE, output="sos"), clip, axis=0).astype(np.float32)
+    speaking = speaking[:, None]
+    return clip * (1 - (1 - DUCK_LEVEL) * speaking) - words * ((DUCK_LEVEL - DUCK_WORDS) * speaking)
 
 
 def safe_filename(title):

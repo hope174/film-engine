@@ -19,6 +19,7 @@ BED_TOO_LOUD = -6.0      # ambience, background, music under the voices
 SCENE_DIFFERENCE = 3.0   # voices in one scene compared with the whole film
 SILENCE_LEVEL = -65.0    # dB below full scale, in the finished film
 SILENCE_SECONDS = 1.5
+HELD_DOWN = 6.0           # dB the limiter may take off before the report mentions it
 
 
 def _block_levels(clip):
@@ -46,9 +47,18 @@ def _db(value):
     return f"{abs(value):.0f} dB"
 
 
-def report(speech, sounds, beds, mix_before, scale, film_end, ending, notes=()):
+def _held_moments(gain):
+    """(time, dB) for each moment the limiter had to work hard, as one moment if they are close together."""
+    hard = np.nonzero(gain < 10 ** (-HELD_DOWN / 20))[0]
+    if not len(hard):
+        return []
+    groups = np.split(hard, np.nonzero(np.diff(hard) > 1000)[0] + 1)
+    return [(group[gain[group].argmin()] / 1000, -20 * np.log10(gain[group].min())) for group in groups]
+
+
+def report(speech, sounds, beds, mix, held_down, film_end, ending, notes=()):
     """speech and sounds: lists of (start, clip, label, scene). beds: (start, clip, label, kind, ducked).
-    mix_before is the mix before it was turned to full volume; scale is how much it was changed.
+    mix is the finished film; held_down is the limiter's gain for each ms.
     notes are other things noticed while laying out the film, as (time, words).
     Returns the report lines."""
     out = ["", "Mix check"]
@@ -103,26 +113,16 @@ def report(speech, sounds, beds, mix_before, scale, film_end, ending, notes=()):
         worries += 1
         out.append(f"{_fmt_time(at)}  {words}")
 
-    # What set the final volume.
-    peak_at = int(np.abs(mix_before).max(axis=1).argmax()) if len(mix_before) else 0
-    loudest = None
-    for start, clip, label, _ in speech + sounds:
-        i = peak_at - int(round(max(start, 0) * SAMPLE_RATE))
-        if 0 <= i < len(clip):
-            value = float(np.abs(clip[i]).max())
-            if loudest is None or value > loudest[0]:
-                loudest = (value, label, any(label == s[2] for s in speech))
-    if loudest and not loudest[2]:
-        voice_peak = max(float(np.abs(c).max()) for _, c, _, _ in speech)
-        held_back = 20 * np.log10(max(float(np.abs(mix_before).max()), 1e-9) / max(voice_peak, 1e-9))
-        if held_back >= 3:
-            worries += 1
-            out.append(f"{_fmt_time(peak_at / SAMPLE_RATE)}  The loudest moment is {loudest[1]}. "
-                       f"It is {_db(held_back)} louder than the loudest voice, so the whole film "
-                       f"is quieter than it could be.")
+    # What the limiter had to turn down.
+    for at, depth in _held_moments(held_down):
+        worries += 1
+        near = [(level(clip), label) for start, clip, label, _ in sounds + speech
+                if start <= at <= start + len(clip) / SAMPLE_RATE]
+        cause = f", probably {max(near)[1]}," if near else ""
+        out.append(f"{_fmt_time(at)}  Something very loud{cause} was turned down by {_db(depth)} so it wouldn't distort.")
 
     # Dead silence in the finished film, leaving out the very start and the ending.
-    levels = _block_levels(mix_before * scale)
+    levels = _block_levels(mix)
     silent = levels < SILENCE_LEVEL
     first, last = int(0.5 * 20), int(max(0.0, film_end - ending) * 20)
     run_start = None

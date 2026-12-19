@@ -84,11 +84,12 @@ example doesn't behave as labelled. Run it after any change to the script format
    `effects.py`. `openal3d.works_here` first tests it in a child process (`sound-check --inside`), and any
    failure falls back to the deprecated stereo panning in `effects.OldPlacer`, with a warning
    (`render.placed_in_3d`). Nothing else may use `OldPlacer`. The DLL, its licence and fixed settings are in `filmengine/openal/`.
-3. The mix is summed in float32 at 44.1 kHz stereo, music is ducked under speech, and the result
-   is peak-normalised to about -1 dBFS and written by `audio.save`.
+3. The mix is summed in float32 at 44.1 kHz stereo. `loudness.py` sets the voices to -18 LUFS (BS.1770, gated), so
+   every film is equally loud, and a limiter holds true peaks at -1 dB. `render._dip` ducks music under speech,
+   most in 300 to 4,000 Hz where words are. `audio.save` writes the result.
 
 Each render also writes `output/<title> - timeline.txt`, ending with a mix check from `mixcheck.py`
-(levels compared with the voices, the loudest peak, dead silence), and `lines.txt` (line ids). A file at
+(levels compared with the voices, what the limiter turned down, dead silence), and `lines.txt` (line ids). A file at
 `films/<film>/voice/L012.wav` replaces generated line L012, the convention from the earlier
 "bat film" project.
 

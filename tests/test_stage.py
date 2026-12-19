@@ -262,7 +262,8 @@ Keeper: Coming.
 [place: Park]
 [put: Mara, distance 0.8]
 """)
-        self.assertAlmostEqual(float(np.abs(mix).max()), 0.89, 2)
+        self.assertLess(float(np.abs(mix).max()), 0.9)
+        self.assertGreater(float(np.abs(mix).max()), 0.1)
         self.assertEqual(self.timeline.count("[sound: click]\n"), 4)
         self.assertIn("Keeper walks to sink", self.timeline)
 
