@@ -16,11 +16,19 @@ VOICE_CACHE = CACHE_DIR / "voices.json"
 FULL_NAME = re.compile(r"^[a-z]{2,3}-[A-Za-z0-9]+(-[A-Za-z0-9]+)*Neural$", re.IGNORECASE)
 PREFERRED_LOCALES = ["en-US", "en-GB", "en-AU", "en-CA", "en-IE", "en-NZ", "en-IN", "en-ZA"]
 
-# Microsoft took these off its list in late 2026, but they still speak, and scripts use them.
+# Microsoft took these off its list in late 2026, but they still speak, and scripts use them. The British ones
+# now sound the same as two others: Sonia, Libby and Maisie are Hollie, and Ryan and Thomas are Oliver.
 UNLISTED = [{"name": f"en-GB-{name}Neural", "gender": gender, "locale": "en-GB",
              "language": f"{name} - English (United Kingdom)"}
             for name, gender in (("Ryan", "Male"), ("Sonia", "Female"), ("Thomas", "Male"),
                                  ("Libby", "Female"), ("Maisie", "Female"))]
+# These speak English too, with the accent of their own country.
+UNLISTED += [{"name": f"{locale}-{name}MultilingualNeural", "gender": gender, "locale": locale,
+              "language": f"{name} Multilingual - {country}"}
+             for locale, name, gender, country in (
+                 ("fr-FR", "Vivienne", "Female", "French (France)"), ("fr-FR", "Remy", "Male", "French (France)"),
+                 ("de-DE", "Seraphina", "Female", "German (Germany)"), ("de-DE", "Florian", "Male", "German (Germany)"),
+                 ("it-IT", "Giuseppe", "Male", "Italian (Italy)"), ("pt-BR", "Thalita", "Female", "Portuguese (Brazil)"))]
 
 
 def all_voices(refresh=False):

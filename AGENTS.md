@@ -66,7 +66,13 @@ their regular characters; use those cast lines exactly, and update the file if a
 These English voices are known to exist and sound distinct. Use the short name in the cast:
 - American men: Andrew, Brian, Guy, Christopher, Eric, Roger, Steffan.
 - American women: Ava, Emma, Jenny, Aria, Michelle. Ana sounds like a child.
-- British: Ryan and Thomas (men), Sonia and Libby (women), and Maisie (a girl).
+- British: Oliver (a man) and Hollie (a woman). Ryan and Thomas are now the same voice as Oliver, and Sonia, Libby and
+  Maisie are the same as Hollie, so never use two of them for different people.
+- English with an accent: VivienneMultilingual and RemyMultilingual (French), SeraphinaMultilingual and FlorianMultilingual
+  (German), GiuseppeMultilingual (Italian) and HyunsuMultilingual (Korean). Give them short, simple lines that don't start with
+  a foreign name, or they may stop speaking English. ThalitaMultilingual (Brazilian) is hard to understand in English.
+- Kenya: Asilia, Chilemba. Nigeria: Ezinne, Abeo. Tanzania: Imani, Elimu. South Africa: Leah, Luke. India: Neerja, Prabhat.
+  Philippines: Rosa, James. Singapore: Luna, Wayne. Hong Kong: Yan, Sam. New Zealand: Molly, Mitchell.
 - Other accents: Connor and Emily (Irish), Natasha (Australian), Liam and Clara (Canadian).
 - Windows voices, which work offline and sound like a screen reader: Microsoft David, Microsoft Zira.
 
