@@ -30,6 +30,8 @@ STEP_PACE = 0.55       # seconds between footsteps
 CUT_SECONDS = 1.0      # one place fades into the next over this long, ending at the cut
 DOOR_SECONDS = 0.25
 CLOSE_LISTENER = 0.8   # when the listener is right with someone, nothing is nearer than this
+ROOM_LISTENER = 0.7    # the same, when the listener stands in the middle of the room
+THROUGH_DOOR = 0.8     # seconds to get from the middle of a room to its door, when going along with someone
 BESIDE = 0.5           # walking to a person stops this far from them
 TURN_SECONDS = 0.5      # turning your head
 POSE_SECONDS = 0.6      # sitting down or standing up
@@ -147,11 +149,12 @@ class World:
         self.tracks = {}        # character -> [(time, x, y)]
         self.whereabouts = {}   # character -> [(time, place)]
         self.names = {}         # lower case name -> as written, for messages
-        self.listening = []     # [(time, "fixed" or "follow", (x, y) or character, floor, place)]
+        self.listening = []     # [(time, "fixed", "with" or "follow", (x, y) or character, floor, place)]
         self.here = None        # the place the listener is in
         self.defining = None    # the place that spots and doors are being added to
         self.poses = {}         # character -> [(time, "standing", "sitting" or "lying")]
         self.facing = {}        # character -> [(time, how, value)], see face()
+        self.walks = []         # (character, when it starts, when it ends, where to), within one place
         self.notes = []         # [(time, words)], things worth telling the writer
         self.silenced = set()   # emitters the script has stopped by name
         self._groups = 0
@@ -397,12 +400,15 @@ class World:
     def _listen(self, t, mode, value, floor, place):
         self.listening = [x for x in self.listening if x[0] < t] + [(t, mode, value, floor, place)]
 
-    def follow(self, character, t):
+    def follow(self, character, t, closely=False):
+        """Go wherever someone goes. Usually the listener stands in the middle of the room they are in, so
+        their voice and everyone else's move as they walk about. closely is hearing through their
+        own ears: they stay in the middle, and the whole room moves around them instead."""
         key = character.lower()
         if key not in self.tracks:
             raise StageError(f"{character} isn't anywhere yet. Put them somewhere first, such as  "
                              f"[put: {character} at door]")
-        self._listen(t, "follow", key, CLOSE_LISTENER, None)
+        self._listen(t, "follow" if closely else "with", key, CLOSE_LISTENER if closely else ROOM_LISTENER, None)
         self.here = self.defining = self.place_of(key)
 
     def listen_from(self, name, t):
@@ -412,7 +418,7 @@ class World:
             return self.enter(self.here, t)
         source = self.find(name)
         if source.character:
-            return self.follow(source.character, t)
+            return self.follow(source.character, t, closely=True)
         self._listen(t, "fixed", source.position, CLOSE_LISTENER, source.place)
         self.here = self.defining = source.place
 
@@ -501,14 +507,30 @@ class World:
         source = self.find(to)
         if source.character == key:
             raise StageError(f"{self.spoken(key)} can't face themselves.")
+        door = self.doors.get(" ".join(to.lower().split()))
+        if door and source.character is None and source.position == self.door_point(door.name.lower()):
+            source = replace(source, position=self._beyond(door, self.place_of(key, t)))
         self._set_facing(key, "at", source, t)
+
+    def _beyond(self, door, inside):
+        """A point just outside a door, so that someone standing in the doorway looks out through it."""
+        (dx, dy), walls = door.offset, self.places[door.place].walls
+        if walls:
+            gaps = {(-1, 0): abs(dx - walls[0]), (1, 0): abs(dx - walls[1]), (0, -1): abs(dy - walls[2]), (0, 1): abs(dy - walls[3])}
+            out = min(gaps, key=gaps.get)
+        else:
+            far = math.hypot(dx, dy) or 1.0
+            out = dx / far, dy / far
+        way = -0.5 if inside == door.to else 0.5
+        x, y = self._point(door.place, door.offset)
+        return x + way * out[0], y + way * out[1]
 
     def _set_facing(self, key, how, value, t):
         self.facing[key] = [f for f in self.facing.get(key, []) if f[0] < t] + [(t, how, value)]
 
     def _at_place(self, key, place, t):
         self.whereabouts[key] = [c for c in self.whereabouts.get(key, []) if c[0] < t] + [(t, place)]
-        if self.listening and self.listening[-1][1:3] == ("follow", key):
+        if self.listening and self.listening[-1][1] != "fixed" and self.listening[-1][2] == key:
             self.here = self.defining = place
 
     def move(self, character, to, options, sound, t):
@@ -547,6 +569,8 @@ class World:
             track.append((when, *points[i + 1]))
             if i + 1 in places:
                 self._at_place(key, places[i + 1], when)
+        if place == start_place and total > 0.5:
+            self.walks.append((key, t, t + seconds, name))
         if not route and place != start_place:
             self._at_place(key, place, t + seconds / 2)
         self.tracks[key] = track
@@ -632,6 +656,9 @@ class World:
             if mode == "fixed":
                 x[part], y[part] = value
                 place[part] = self._ids[where]
+            elif mode == "with":
+                x[part], y[part] = self._alongside(value, t, grid[part])
+                place[part] = self._place_ids(value, grid[part])
             else:
                 px, py = self._track(value, grid[part])
                 x[part], y[part] = px, py
@@ -646,6 +673,42 @@ class World:
         self._turned = _turn_shortest(turned, cuts, blend, before=True)
         self._ears = _ease(ears, cuts, blend)
         self._hearer = [(t, value if mode == "follow" else None) for t, mode, value, _, _ in self.listening]
+
+    def _alongside(self, character, t, times):
+        """Where the listener is while going along with someone: the middle of each room they are in, passing
+        through each door together with them."""
+        changes = [c for c in self.whereabouts[character] if c[0] > t]
+        here = self.places[self.place_of(character, t)].origin
+        keys = [(t, here)]
+        for when, name in changes:
+            there = self.places[name].origin
+            before, after = self.position_of(character, when - 0.02), self.position_of(character, when)
+            away = CUT_SECONDS / 2 if math.dist(before, after) > 0.3 else THROUGH_DOOR   # put there, or walking
+            if len(keys) > 1 and keys[-1][0] > when - away:
+                keys.pop()  # only passing through this room, so go straight from door to door
+            else:
+                keys.append((max(t, when - away), here))
+            keys += [(when, there)] if away != THROUGH_DOOR else [(when, after), (when + away, there)]
+            here = there
+        at = [k[0] for k in keys]
+        return tuple(np.interp(times, at, [k[1][axis] for k in keys]) for axis in (0, 1))
+
+    def check_walks(self):
+        """Note every walk that can't be heard, because the voice ends up sounding as it did before. Left to
+        right is what ears tell best, so ahead on one side and behind on the same side are too alike."""
+        for key, begin, end, name in self.walks:
+            (a, near, _, was), (b, far, _, now) = (
+                [float(v[0]) for v in self.heard(Source(character=key), t, 0.02)] for t in (begin + 0.02, end + 0.1))
+            mode = _steps_at([(t, (m, v)) for t, m, v, _, _ in self.listening], np.array([begin]), ("fixed", None))[0]
+            if mode == ("follow", key) or not was or not now:
+                continue
+            if abs(math.sin(math.radians(a)) - math.sin(math.radians(b))) < 0.3 and max(near, far) / min(near, far) < 2:
+                side = "in the middle" if abs(math.sin(math.radians(b))) < 0.2 else \
+                    "on the left" if math.sin(math.radians(b)) < 0 else "on the right"
+                self.notes.append((end, f"{self.spoken(key)} walks to {name}, but is still heard {side}, so it is hard to "
+                                   "tell that they moved. " + (
+                                       "We hear this through someone who walked too, so try listening from the middle."
+                                       if mode[0] == "follow" else "Try moving one of the spots further left or right.")))
 
     def _pose_heights(self, character, times, heights):
         """How high someone's mouth or the top of their head is, easing as they sit down or get up."""
@@ -862,8 +925,11 @@ class World:
         self.finish(t + 1)
         out = []
         mode = self.listening[-1]
-        if mode[1] == "follow":
-            out.append(f"The listener is following {self.spoken(mode[2])}, in {self.places[self.here].name}.")
+        if mode[1] == "with":
+            out.append(f"The listener is in the middle of {self.places[self.here].name}, and goes to other places with "
+                       f"{self.spoken(mode[2])}.")
+        elif mode[1] == "follow":
+            out.append(f"The listener is following {self.spoken(mode[2])} closely, in {self.places[self.here].name}.")
         else:
             out.append(f"The listener is in {self.places[self.here].name}.")
 
@@ -921,7 +987,7 @@ class World:
             for key, spot in self.places[place].spots.items():
                 if math.dist(self._point(place, spot), position) < 1e-6:
                     return self.spoken(key)
-        return next((d.name for k, d in self.doors.items() if math.dist(self.door_point(k), position) < 1e-6), "something")
+        return next((d.name for k, d in self.doors.items() if math.dist(self.door_point(k), position) < 0.51), "something")
 
 
 def in_words(angle, distance):

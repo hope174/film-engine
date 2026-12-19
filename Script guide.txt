@@ -176,9 +176,15 @@ at makes a sound come from a spot, a door or a person, and follow them if they w
 An emitter goes on with no gaps until you stop it, even after we leave the room. One with no spot
 fills its place. One written before any place fills the whole film, such as a quiet room tone.
 
-follow keeps someone in the middle while everything else moves around them:
-    [follow: Mara]
-    [listener: middle]     goes back to the middle of the place
+follow goes wherever someone goes:
+    [follow: Mara]             we stand in the middle of whichever room Mara is in
+    [follow: Mara, closely]    we hear through Mara's own ears
+    [listener: middle]         stay in the middle of this place, whoever leaves
+Use the first when people walk about. Their voices then move with them, Mara's too.
+Closely keeps Mara in the middle and moves the room around her. Someone who walks beside her stays
+on the same side of her, so it can sound as if they never moved. It suits a scene where she keeps still.
+Ears tell left from right best. Someone in front of you on the right and someone behind you on the
+right sound much alike, so put the spots people walk between on different sides.
 
 To hear a description of where everyone is at any line, press F2 in Film Maker.
 
@@ -209,10 +215,10 @@ open, for a doorway with nothing in it. Nothing here ever adds echo.
     [face: Mara to window]     Mara turns, and keeps looking at it. Use a person, spot, door or angle.
     [face: Mara, ahead]        turns her back to facing ahead
     [pose: Mara, sitting]      standing, sitting or lying
-If we are following Mara, turning her turns everything we hear. If we aren't, her voice gets softer
+If we are following Mara closely, turning her turns everything we hear. If we aren't, her voice gets softer
 when she faces away from us. She faces ahead again once she walks somewhere.
 
-The mix check tells you if someone walked through a closed door, or had no clear way through a room.
+The mix check tells you if someone walked somewhere but still sounds as if they are where they were, walked through a closed door, or had no clear way through a room.
 
 
 3D SOUND FOR HEADPHONES

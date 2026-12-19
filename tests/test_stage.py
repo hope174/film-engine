@@ -133,12 +133,47 @@ class Positions(ScriptCase):
         self.assertEqual(world.place_of("keeper"), "kitchen")
 
     def test_follow_keeps_them_in_the_middle(self):
-        world = self.world(HOME + "[put: Mara at stove]\n[follow: Mara]\n[move: Mara to front door]")
+        world = self.world(HOME + "[put: Mara at stove]\n[follow: Mara, closely]\n[move: Mara to front door]")
         world.finish(world.time + 1)
         angle, distance, *_ = world.heard(world.find("Mara"), 6.5, world.time - 6.5)
         self.assertLess(np.abs(angle).max(), 1e-6)
         self.assertTrue((distance == stage.CLOSE_LISTENER).all())
         self.assertGreater(self.heard(world, "stove")[1], 2)
+
+    WIDE = HOME + "[spot: table, angle 75, distance 1.3]\n"
+
+    def test_voices_go_with_people_when_we_follow_someone(self):
+        world = self.world(self.WIDE + "[put: Mara at table]\n[put: Keeper at table]\n[follow: Mara]\n"
+                           "[move: Mara to sink]\n[move: Keeper to sink]")
+        for name in ("Mara", "Keeper"):
+            angle, distance, *_ = self.heard(world, name)
+            self.assertAlmostEqual(angle, -30, 2)
+        world.finish(world.time + 1)
+        world.check_walks()
+        self.assertEqual(world.notes, [])
+
+    def test_going_along_to_another_room(self):
+        world = self.world(HOME + "[open: front door]\n[put: Mara at stove]\n[follow: Mara]\n[move: Mara to porch]")
+        self.assertEqual(world.here, "porch")
+        world.finish(world.time + 10)
+        begin = world.listening[-1][0] + 0.1
+        angle, distance, wall, level = world.heard(world.find("stove"), begin, world.time + 8 - begin)
+        self.assertAlmostEqual(distance[0], 0.9, 2)
+        self.assertGreater(distance[-1], 2.5)
+        self.assertLess(np.abs(np.diff(distance)).max(), 0.06)
+
+    def test_a_walk_nobody_can_hear_is_noted(self):
+        def notes(text):
+            world = self.world(self.WIDE + text)
+            world.finish(world.time + 1)
+            world.check_walks()
+            return " ".join(words for _, words in world.notes)
+        together = "[put: Mara, distance 0.1]\n[put: Keeper, right 0.8]\n[follow: Mara, closely]\n" \
+                   "[move: Mara, left 1, nowait]\n[move: Keeper, left 0.2]"
+        self.assertIn("through someone who walked too", notes(together))
+        self.assertIn("still heard on the right", notes("[put: Keeper, angle 130, distance 1.2]\n"
+                                                        "[move: Keeper, angle 50, distance 1]"))
+        self.assertEqual(notes("[put: Keeper at table]\n[move: Keeper to sink]"), "")
 
     def test_walking_to_a_person_stops_beside_them(self):
         world = self.world(HOME + "[put: Mara at stove]\n[put: Keeper at front door]\n[move: Mara to Keeper]")
@@ -220,7 +255,7 @@ Keeper: Let me in.
 [open: front door]
 [move: Keeper to sink, nowait]
 Keeper: Coming.
-[follow: Mara]
+[follow: Mara, closely]
 [move: Mara to Office]
 [stop: fire]
 [listener: middle]

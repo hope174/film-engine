@@ -240,13 +240,13 @@ Wrong:
 
 TURNING, SITTING AND LYING DOWN
 
-face turns someone. If we are listening from them, everything turns around us, and if they face
+face turns someone. If we are following them closely, everything turns around us, and if they face
 away from us their voice is softer. pose makes them stand, sit or lie down wherever they are.
 Right:
     [place: Kitchen]
     [put: Mara, distance 0.1]
     [put: Keeper, right 1]
-    [follow: Mara]
+    [follow: Mara, closely]
     [face: Mara to Keeper]
     [face: Keeper, angle 90]
     [face: Mara, ahead]
@@ -324,6 +324,9 @@ Right:
     [spot: sink, angle -30, distance 0.9]
     [put: Mara at sink]
     [follow: Mara]
+    (We stay in the middle of whichever room Mara is in, and her voice moves as she walks.)
+    [follow: Mara, closely]
+    (We hear through Mara's own ears. The room moves around her.)
     [listener: at sink]
     [listener: middle]
 

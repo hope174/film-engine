@@ -597,7 +597,8 @@ class ListenerDialog(CueDialog):
     def __init__(self, parent, names):
         super().__init__(parent, "Choose where we listen from")
         self.what = ([("The middle of the place", "[listener: middle]")]
-                     + [(f"Follow {n} everywhere", f"[follow: {n}]") for n in names["characters"]]
+                     + [(f"In the same room as {n}, wherever they go", f"[follow: {n}]") for n in names["characters"]]
+                     + [(f"Through {n}'s own ears", f"[follow: {n}, closely]") for n in names["characters"]]
                      + [(f"From {n}", f"[listener: at {n}]") for n in names["spots"] + names["doors"]])
         self.choice = self.field("&Listen:", wx.ListBox(self, choices=[w[0] for w in self.what], size=(-1, 200)), 1)
         self.choice.SetSelection(0)

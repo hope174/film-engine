@@ -732,7 +732,7 @@ CUE_EXAMPLES = {
     "door": "[door: front door, to porch, angle 35, distance 3]",
     "emitter": "[emitter: fridge, sound fridge-hum, angle -50, distance 1.4]", "feet": "[feet: Mara, Foot_Wood_BareWalk]",
     "put": "[put: Mara at sink]", "move": "[move: Mara to sink]", "start": "[start: fridge]",
-    "listener": "[listener: at sink]", "follow": "[follow: Mara]", "open": "[open: front door]",
+    "listener": "[listener: at sink]", "follow": "[follow: Mara] or [follow: Mara, closely]", "open": "[open: front door]",
     "close": "[close: front door]", "avoid": "[avoid: door-slam, use door-close]",
 }
 
@@ -769,6 +769,9 @@ def _parse_cue(action, rest, number):
             continue
         if action == "object" and part.lower() in KINDS:
             words["kind"] = KINDS[part.lower()]
+            continue
+        if action == "follow" and part.lower() in ("closely", "close", "through their ears"):
+            words["closely"] = "yes"
             continue
         if action == "face" and part.lower() in ("ahead", "forward", "straight ahead"):
             part = "angle 0"

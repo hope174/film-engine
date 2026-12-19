@@ -28,6 +28,7 @@ LIBRARY = FOLDER / "soft_oal.dll"
 BLOCK = SAMPLE_RATE // 100      # positions change this often
 TAIL = 2048                     # silence drawn after each sound, so nothing is left for the next one
 CLEAN_ANGLE, FULL_ANGLE = 5, 20   # straight ahead stays untouched; by the second angle it is all 3D
+BEHIND = 0.65                   # how much duller things are behind you, as ears alone mix up front and back
 TEST_SECONDS = 30
 
 ALC_FREQUENCY, ALC_FORMAT_CHANNELS, ALC_FORMAT_TYPE = 0x1007, 0x1990, 0x1991
@@ -229,7 +230,7 @@ class Placer:
             # have to be put on afterwards, or the loudest moment would miss the closest one.
             near = np.full(len(angle), 1.0)
             out = self._draw_sized(audio, angle, near, up, size, away)
-            ears = [effects.from_afar(out[:, [ear, ear]], angle, distance, behind=0.4) for ear in (0, 1)]
+            ears = [effects.from_afar(out[:, [ear, ear]], angle, distance, behind=BEHIND) for ear in (0, 1)]
             return np.stack(ears, axis=1)
         return self._draw_sized(audio, angle, distance, up, size)
 
@@ -237,7 +238,7 @@ class Placer:
     def _mono(audio, angle, distance, away):
         if away is not None:
             return audio.mean(axis=1)
-        return effects.from_afar(audio, angle, distance, behind=0.4)
+        return effects.from_afar(audio, angle, distance, behind=BEHIND)
 
     def _draw_sized(self, audio, angle, distance, up, size=None, away=None):
         if size:

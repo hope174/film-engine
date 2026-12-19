@@ -90,7 +90,7 @@ class Rooms(ScriptCase):
         behind = "[put: Mara, left 1.9, ahead 1.4]\n[put: Keeper, left 0.4, ahead 0.4]\n[listener: at Keeper]"
         self.assertGreater(self.wall(behind, "Mara"), 0.2)
         # Voices go over a table, but not the voice of someone lying behind it.
-        over = "[put: Mara, back 0.5]\n[put: Keeper, ahead 0.5]\n[follow: Keeper]"
+        over = "[put: Mara, back 0.5]\n[put: Keeper, ahead 0.5]\n[follow: Keeper, closely]"
         self.assertEqual(self.wall(over, "Mara"), 0)
         self.assertGreater(self.wall(over + "\n[pose: Mara, lying]\n[pose: Keeper, lying]\n[pause 1]", "Mara"), 0.2)
 
@@ -101,7 +101,7 @@ class Rooms(ScriptCase):
     def test_sound_comes_through_the_doorway(self):
         shut = self.heard(self.world(ROOM + "[put: Mara at Hall]\n[move: Mara to far end]"), "Mara")
         self.assertEqual(shut[2], 1)
-        world = self.world(ROOM + "[open: hall door]\n[put: Mara at Hall]\n[put: Keeper, left 1, back 1.2]\n[follow: Keeper]")
+        world = self.world(ROOM + "[open: hall door]\n[put: Mara at Hall]\n[put: Keeper, left 1, back 1.2]\n[follow: Keeper, closely]")
         angle, distance, wall, _ = self.heard(world, "Mara")
         self.assertEqual(wall, 0)
         # The doorway is at about 68 degrees. The sound cuts across it, on the near side.
@@ -110,8 +110,8 @@ class Rooms(ScriptCase):
 
     def test_nothing_jumps_while_walking_between_rooms(self):
         start = ROOM + "[open: hall door]\n[put: Mara, left 1, ahead 0.6]\n[put: Keeper at Hall]\n"
-        for script, name in ((start + "[follow: Keeper]\n[move: Mara to far end]", "Mara"),
-                             (start + "[follow: Mara]\n[move: Mara to far end]", "wardrobe")):
+        for script, name in ((start + "[follow: Keeper, closely]\n[move: Mara to far end]", "Mara"),
+                             (start + "[follow: Mara, closely]\n[move: Mara to far end]", "wardrobe")):
             world = self.world(script)
             begin = world.listening[-1][0] + 0.2
             world.finish(begin + 12)
@@ -137,13 +137,19 @@ class Rooms(ScriptCase):
         return world
 
     def test_turning_the_head(self):
-        world = self.world(ROOM + "[put: Mara]\n[put: Keeper, right 1]\n[follow: Mara]\n[face: Mara to Keeper]".replace(
+        world = self.world(ROOM + "[put: Mara]\n[put: Keeper, right 1]\n[follow: Mara, closely]\n[face: Mara to Keeper]".replace(
             "[put: Mara]", "[put: Mara, ahead 0.5]").replace("[put: Keeper, right 1]", "[put: Keeper, right 1, ahead 0.5]"))
         world.finish(world.time + 2)
         angle = world.heard(world.find("Keeper"), world.facing["mara"][-1][0] - 0.2, 2)[0]
         self.assertAlmostEqual(angle[0], 90, 1)
         self.assertAlmostEqual(angle[-1], 0, 1)
         self.assertLess(np.abs(np.diff(angle)).max(), 3)
+
+    def test_facing_a_door_while_standing_in_it(self):
+        world = self.world(ROOM + "[put: Mara at hall door]\n[put: Keeper at Hall]\n[follow: Mara, closely]\n"
+                           "[face: Mara to hall door]\n[pause 1]")
+        self.assertAlmostEqual(self.heard(world, "Keeper")[0], 0, 3)
+        self.assertIn("facing hall door", "\n".join(world.describe(world.time)))
 
     def test_speaking_away(self):
         def turned(facing):
@@ -202,7 +208,7 @@ class Film(ScriptCase):
 [start: purr]
 [put: Mara at table]
 [put: Keeper at Hall]
-[follow: Mara]
+[follow: Mara, closely]
 [face: Mara to hall door]
 Keeper: Let me in.
 [open: hall door]

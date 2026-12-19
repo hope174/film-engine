@@ -89,7 +89,8 @@ These English voices are known to exist and sound distinct. Use the short name i
 - For scenes with people moving about, prefer the stage: `[place:]`, `[spot:]`, `[put:]`, `[move:]`,
   `[door:]`, `[emitter:]` and `at`. Then lines need no angle or distance. See `Syntax.txt`, from PLACES AND
   SPOTS on. `filmengine\run.bat where <film-name> <line>` says where everyone is after that line. Use
-  `[walls:]` and `[object:]` give a place real shapes, `[face:]` turns someone and `[pose:]` sits them down. Use
+  Follow with `[follow: X]`, so every voice moves as people walk. Use `[follow: X, closely]` only while X keeps still, and put
+  the spots people walk between on different sides, since front right and behind right sound alike. `[walls:]` and `[object:]` give a place real shapes, `[face:]` turns someone and `[pose:]` sits them down. Use
   `[action:]` and `[do: ..., 6 times]` for anything that happens an exact number of times.
 - Every film is made in 3D for headphones. If `make` prints a line starting `Warning: OpenAL`, the old
   stereo sound was used instead, so tell the user.

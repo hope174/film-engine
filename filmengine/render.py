@@ -284,7 +284,7 @@ def _apply_cue(cue, world, t, playing=()):
     elif cue.action == "listener":
         world.listen_from(name, t)
     elif cue.action == "follow":
-        world.follow(name, t)
+        world.follow(name, t, "closely" in words)
     elif cue.action in ("open", "close"):
         return "door", world.set_door(name, cue.action == "open", t + (0.2 if cue.action == "open" else 0.4))
     elif cue.action == "start":
@@ -545,6 +545,7 @@ def _render(script, output_base, formats, say, placer, kind):
         for p in placed:
             if p.source:
                 p.audio = _on_stage(p.audio, p.source, world, p.start, p.options, placer, p.kind)
+        world.check_walks()
         notes += world.notes
     n = int(np.ceil(total * SAMPLE_RATE)) + 1
     mix = np.zeros((n, 2), dtype=np.float32)
