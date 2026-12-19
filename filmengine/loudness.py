@@ -9,8 +9,7 @@ import numpy as np
 from scipy.ndimage import minimum_filter1d, uniform_filter1d
 from scipy.signal import resample_poly, sosfilt
 
-from .audio import SAMPLE_RATE
-
+SAMPLE_RATE = 44100   # as in audio.py, which can't be loaded where sound_index_worker.py runs
 VOICE_LOUDNESS = -18.0     # LUFS, for the voices of every film
 CEILING = 10 ** (-1 / 20)  # nothing is louder than this, even between samples
 MOST_TURNED_UP = 10 ** (30 / 20)

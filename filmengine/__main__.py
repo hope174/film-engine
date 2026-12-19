@@ -12,6 +12,8 @@
     python -m filmengine try <voice> [text] [--style "whisper, echo"]
     python -m filmengine voices-off         close the local voice software
     python -m filmengine sounds             list built-in and shared sounds
+    python -m filmengine index-sounds       scan the shared sounds, so they can be found by description
+    python -m filmengine find-sound <words>  find sounds by what they sound like
     python -m filmengine words              list every style, effect and option word
 """
 
@@ -176,6 +178,37 @@ def cmd_sounds(args):
         print(f"  {f.stem}   ({f.relative_to(SHARED_SOUNDS_DIR)})")
 
 
+def cmd_index_sounds(args):
+    from . import sound_index
+
+    if args.status:
+        done, bad, left = sound_index.status()
+        print(f"{done} sounds are done, {left} are still to do, and {bad} were left out.")
+        for path, why in sound_index.left_out()[:args.left_out]:
+            print(f"  {path}: {why}")
+        return
+    started = time.time()
+    done, bad = sound_index.scan(say=lambda text: print(text, flush=True), again=args.again)
+    print(f"Done. {done} sounds can be found by description, and {bad} were left out. That took {(time.time() - started) / 60:.0f} minutes.")
+
+
+def cmd_find_sound(args):
+    from . import sound_index
+    from .render import SoundFinder
+
+    folders = sound_index._folders()
+    found = sound_index.find(" ".join(args.words), args.count, args.longest, args.shortest, args.dry, args.folder)
+    if not found:
+        print("No sounds fit that.")
+    finder = SoundFinder(SHARED_SOUNDS_DIR)
+    for i, sound in enumerate(found, 1):
+        name = sound_index.script_name(sound["path"], finder, folders)
+        rings = f", rings on for {sound['ring']:.1f} seconds" if sound["ring"] > 0.3 else ", dry"
+        print(f"{i}. {name or sound['path'].stem + ' (its name has a comma, so rename it before using it)'}")
+        print(f"   {sound['seconds']:.1f} seconds, loudness {sound['loudness'] or -70:.0f}{rings}, match {sound['match'] * 100:.0f}. "
+              f"In {sound['path'].parent.name}.")
+
+
 def cmd_words(args):
     from . import builtin_sounds
     from . import reverb
@@ -278,6 +311,21 @@ def main(argv=None):
 
     p = sub.add_parser("sounds", help="list sounds")
     p.set_defaults(func=cmd_sounds)
+
+    p = sub.add_parser("index-sounds", help="scan the shared sounds, so find-sound can search them")
+    p.add_argument("--status", action="store_true", help="say how far the scan is")
+    p.add_argument("--left-out", type=int, default=0, metavar="N", help="with --status, list this many sounds that couldn't be used")
+    p.add_argument("--again", action="store_true", help="try the sounds that were left out once more")
+    p.set_defaults(func=cmd_index_sounds)
+
+    p = sub.add_parser("find-sound", help="find sounds by what they sound like")
+    p.add_argument("words", nargs="+")
+    p.add_argument("--count", type=int, default=10)
+    p.add_argument("--longest", type=float, metavar="SECONDS")
+    p.add_argument("--shortest", type=float, metavar="SECONDS")
+    p.add_argument("--dry", action="store_true", help="only sounds with no echo or ringing after them")
+    p.add_argument("--folder", help="only in folders with this in their name")
+    p.set_defaults(func=cmd_find_sound)
 
     p = sub.add_parser("words", help="list every word a script can use in brackets")
     p.set_defaults(func=cmd_words)

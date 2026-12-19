@@ -47,6 +47,9 @@ fixes are quick, and this frees its memory. (It also closes itself after 5 quiet
 - Voices written `Local <name>` run on this computer. They use regular Chatterbox, which acts the
   feeling words `tender`, `cold`, `angry` and `furious` (Chatterbox Turbo ignores them).
   Read `Local voices.txt`. `voices` lists the ones installed.
+- `filmengine\run.bat find-sound <what it sounds like>` finds sounds by description, such as `find-sound heavy wooden door closing`.
+  Add `--longest 3`, `--shortest 10`, `--dry` (no echo after it) or `--folder kitchen` to narrow it. The results are guesses: say
+  which ones you picked so someone can listen. Sounds the user has already chosen always come first. `index-sounds` adds new files.
 - `filmengine\run.bat sounds` lists built-in sounds and the files in the shared `sounds/` folder.
 - **Never synthesize sounds for a film.** Sound effects and ambiences must be files from the
   shared `sounds/` folder. Never use a built-in sound, generate audio with code, or build new
@@ -97,8 +100,8 @@ These English voices are known to exist and sound distinct. Use the short name i
   `[action:]` and `[do: ..., 6 times]` for anything that happens an exact number of times.
 - Every film is made in 3D for headphones. If `make` prints a line starting `Warning: OpenAL`, the old
   stereo sound was used instead, so tell the user.
-- Give a place `[reverb: ...]` when the real place would have it, such as a hallway, bathroom, stairwell or church. Use `light` in
-  hallways unless told otherwise, and none in furnished rooms or for distance. Never use the `echo`,
+- Give a place `[reverb: ...]` when the real place would have it, such as a hallway, bathroom, stairwell or church. Use the
+  ordinary `[reverb: hallway]` in hallways unless told otherwise, and none in furnished rooms or for distance. Never use the `echo`,
   `hall`, `church` or `cave` styles for a place. See REVERB in `Syntax.txt`.
 - Don't add an `Ears:` line unless asked. The head is chosen for the whole computer with `filmengine\run.bat ears`.
 - Use `[pause 1]` to `[pause 3]` between scenes, and end with `[stop all, fade out 4]`.

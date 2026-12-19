@@ -119,6 +119,17 @@ with a short run-up, so an edit only redraws the stretches where something moved
 `make --scene` and `make --lines` (a `render.Part`) lay out the whole film, then place and mix only what is heard in that stretch. It uses
 the gain of the last whole film (`.cache/film-gains.json`), so it is as loud as it will be there. Scenes become chapters through ffmpeg.
 
+### Finding sounds by description
+
+`index-sounds` describes every shared sound with the CLAP model (`laion/clap-htsat-unfused`, Apache 2.0, a 615 MB download the first time) and
+measures its length, loudness and how long it rings on. `find-sound` describes the words the same way and lists the closest sounds. Both need
+the Python environment of the local voices. Everything stays on the computer.
+
+`sound_index.py` watches over `sound_index_worker.py`, which does the part that can crash. The index is
+`%LOCALAPPDATA%\FilmEngine\sound-index.db`. Each batch is saved as it is finished, and files are marked before they are opened, so after a
+crash, a freeze or a power cut, run `index-sounds` again and it carries on. Files that were open in a crash are tried alone, and are left out after
+three. Only new and changed files are done again, and a second copy of the library is skipped.
+
 ## Git
 
 `films/` is ignored: the repository is public and the films are private, so they stay on this
