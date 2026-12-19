@@ -99,6 +99,7 @@ Right:
     Keeper (low, slow, behind): I have been waiting.
     Keeper (volume 60, rate -10%): I have been waiting.
     Mara (on the phone): I'm outside.
+    Mara (from the right): I made it home.
 Wrong, and the engine will not warn you:
     Mara: (whisper) Did you hear that?
     (The brackets must come before the colon. After the colon, the word whisper is spoken out loud.)
@@ -117,6 +118,7 @@ Right:
     [sound: thunder, nowait]
     [sound: thunder, nowait, delay 1.5, behind right]
     [sound: footsteps, move left to right, volume 70]
+    [sound: footsteps, from the left]
     [sound: phone, length 3, fade out 1]
 Wrong:
     [sound knock]
@@ -157,6 +159,169 @@ Add loop to a sound. Stop it with its own name.
 Right:
     [sound: clock, loop]
     [stop clock]
+
+
+WALKING
+
+Square brackets, the word walk, a colon, then the start of the name of a set of single footsteps.
+Foot_Wood_ShoesWalk uses Foot_Wood_ShoesWalk01, Foot_Wood_ShoesWalk02 and the rest, mixed up.
+The walk goes from the from angle and from distance to the angle and distance.
+steps is how many footsteps (6 if you leave it out). pace is the seconds between them (0.55).
+The steps vary a little in timing and loudness, and slow down at the end, like real walking.
+The script waits for the walk to finish, unless you add nowait.
+Right:
+    [walk: Foot_Wood_ShoesWalk, from angle 40, from distance 2.5, angle 12, distance 0.8]
+    [walk: Foot_Wood_ShoesWalk, from angle 40, from distance 2.5, angle 12, distance 0.8, steps 8, volume 90]
+    [walk: Foot_Wood_ShoesWalk, angle 20, distance 2, steps 3, pace 0.7, nowait]
+Wrong:
+    [walk: Foot_Wood_ShoesWalk05]
+    (Name the whole set, without the number at the end.)
+Wrong:
+    [walk: Foot_Wood_ShoesWalk, loop]
+    (A walk can't loop. Use steps to make it longer.)
+
+
+PLACES AND SPOTS
+
+A place is a room. A spot is a named point in it. Angle 0 is straight ahead, 90 is your right,
+minus 90 is your left. Distance 1 is close by, and 3.5 is right across a big house.
+Writing the place again later takes us back there. Its spots are remembered.
+at puts a sound, a line or a person at a spot, at a door, or where someone is standing.
+Right:
+    [place: Kitchen]
+    [spot: stove, distance 0.9]
+    [spot: sink, angle -30, distance 0.9]
+    [sound: click, at stove]
+    Mara (at sink): I'm over here.
+Right:
+    [place: Kitchen, floor Foot_Wood_ShoesWalk]
+    [place: Office, from Kitchen, angle 60, distance 2.5]
+    (Office is near Kitchen, so each can be heard faintly from the other.)
+Wrong:
+    [spot: sink, angle -30, distance 0.9]
+    (A spot needs a place first.)
+Wrong:
+    [place: Kitchen]
+    [spot: sink, angle -30, distance 0.9]
+    [sound: click, at snk]
+    (There is no spot called snk. The engine will ask if you meant sink.)
+
+
+PEOPLE WHO MOVE
+
+put places someone with no footsteps. move walks them there, and their voice goes with them.
+The engine works out how many steps it takes. Add nowait to let them talk while they walk.
+After that, their lines need no angle or distance.
+feet changes someone's footsteps. Without it, the floor of the place is used.
+Right:
+    [place: Kitchen]
+    [spot: sink, angle -30, distance 0.9]
+    [put: Mara, angle 35, distance 3]
+    [move: Mara to sink]
+    [put: Keeper at sink]
+    [move: Mara, angle 20, distance 1, nowait]
+    Mara: I can talk while I walk.
+    [move: Mara to Keeper]
+    [sound: click, at Mara]
+Wrong:
+    [place: Kitchen]
+    [spot: sink, angle -30, distance 0.9]
+    [move: Mara to sink]
+    (Nobody has said where Mara is yet. Use put first.)
+
+
+DOORS
+
+A door joins two places. While it is closed, what is behind it is muffled.
+Doors start closed unless you add open. opens and closes name the sounds it makes.
+Right:
+    [place: Kitchen]
+    [door: front door, to porch, angle 35, distance 3, opens click, closes thud]
+    [put: Keeper at porch]
+    Keeper: Let me in.
+    [open: front door]
+    Keeper: Thank you.
+    [close: front door]
+Wrong:
+    [place: Kitchen]
+    [door: front door, angle 35, distance 3]
+    (Say where it leads, with the word to.)
+
+
+EMITTERS
+
+An emitter is a thing that keeps making a sound, with no gaps, until you stop it.
+always on makes it start by itself when we get to its place.
+Right:
+    [place: Kitchen]
+    [spot: stove, distance 0.9]
+    [emitter: fridge, sound wind, angle -50, distance 1.4, volume 10, always on]
+    [emitter: pot boiling, sound fire, at stove]
+    [start: pot boiling]
+    [pause 2]
+    [stop: pot boiling, fade out 1]
+Wrong:
+    [place: Kitchen]
+    [start: kettle]
+    (There is no emitter called kettle yet.)
+
+
+WHERE WE LISTEN FROM
+
+Right:
+    [place: Kitchen]
+    [spot: sink, angle -30, distance 0.9]
+    [put: Mara at sink]
+    [follow: Mara]
+    [listener: at sink]
+    [listener: middle]
+
+
+ACTIONS, REPEATS AND VALUES
+
+An action gives a name to some lines, so you can use them again. It ends with [end].
+Words after its name are filled in each time, where they are in curly brackets.
+Right:
+    [action: crack egg]
+    [sound: click]
+    [pause 0.3]
+    [end]
+    [do: crack egg, 6 times]
+    [do: crack egg, 2 times, nowait]
+Right:
+    [action: set down, what, how loud]
+    [sound: {what}, volume {how loud}]
+    [end]
+    [do: set down, what = thud, how loud = 60]
+Right:
+    [repeat 3]
+    [sound: knock]
+    [end]
+Right:
+    [set: hush = volume 50]
+    Mara ({hush}): Goodnight.
+Wrong:
+    [repeat 3]
+    [sound: knock]
+    (There is no [end], so the engine can't tell what to repeat.)
+
+
+SHARED FILES, AND THINGS TO AVOID
+
+use brings in another text file, such as house.txt, with places and actions many films share.
+It can be beside the script, or in the films folder. It only sets things up, so nothing is heard
+until the script goes to a place or does an action.
+avoid makes the check complain if a sound or style is ever used. A star means any ending.
+Right:
+    [use: house]
+    [place: Hallway]
+Right:
+    [avoid: gunshot, use thud instead]
+    [avoid: door-slam*]
+Wrong:
+    [avoid: gunshot, use thud instead]
+    [sound: gunshot]
+    (The script itself says not to use it.)
 
 
 PAUSES

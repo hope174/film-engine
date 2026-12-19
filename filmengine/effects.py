@@ -79,10 +79,10 @@ def phone_speaker(audio):
 
 
 def laptop_speaker(audio):
-    """A voice played from laptop speakers: small and boxy, a little bass, in a very close room."""
+    """A voice played from laptop speakers: small and boxy, a little bass. No echo."""
     out = _filter(_filter(mono(audio), "highpass", 250), "lowpass", 9000, order=2)
     out = out + 0.4 * _filter(out, "bandpass", [700, 1800], order=2)
-    out = reverb(drive(out, 1.3), 0.25, 0.12)
+    out = drive(out, 1.3)
     return _peak_match(out, audio)
 
 
@@ -128,6 +128,30 @@ def underwater(audio):
 
 def muffled(audio):
     return _peak_match(_filter(audio, "lowpass", 900), audio) * 0.7
+
+
+def through_window(audio):
+    return _peak_match(_filter(audio, "lowpass", 1800), audio) * 0.6
+
+
+def under_blanket(audio):
+    return _peak_match(_filter(audio, "lowpass", 1300, order=2), audio) * 0.8
+
+
+def turned_away(audio):
+    """Someone facing the other way: the crisp top of the voice goes, the rest stays."""
+    return (0.35 * audio + 0.65 * _filter(audio, "lowpass", 1800, order=2)).astype(np.float32) * 0.85
+
+
+def television(audio):
+    out = _filter(_filter(mono(audio), "highpass", 180, order=2), "lowpass", 7500, order=2)
+    return _peak_match(drive(out, 1.5), audio) * 0.8
+
+
+def car_radio(audio):
+    out = _filter(_filter(mono(audio), "highpass", 220, order=2), "lowpass", 5000, order=2)
+    out = out + 0.5 * _filter(out, "bandpass", [600, 2000], order=2)
+    return _peak_match(drive(out, 1.8), audio) * 0.8
 
 
 def congested(audio):
@@ -224,9 +248,10 @@ def position(audio, angle=None, distance=None, movement=None):
         return audio
     m = audio.mean(axis=1)
     n = len(m)
-    if movement in ("left to right", "right to left"):
-        sweep = np.linspace(-80, 80, n) if movement == "left to right" else np.linspace(80, -80, n)
-        left, right = _pan_gains(sweep)
+    sweeps = {"left to right": (-80, 80), "right to left": (80, -80),
+              "from left": (-80, 0), "from right": (80, 0)}  # "from" ones stop in the middle
+    if movement in sweeps:
+        left, right = _pan_gains(np.linspace(*sweeps[movement], n))
     else:
         left, right = _pan_gains(angle or 0.0)
     out = np.stack([m * left, m * right], axis=1).astype(np.float32)
@@ -238,9 +263,8 @@ def position(audio, angle=None, distance=None, movement=None):
 
     if distance is not None:
         out *= min(1.6, 1.0 / max(distance, 0.3))
-        if distance > 1.5:  # far sounds lose their top end and pick up the room
+        if distance > 1.5:  # far sounds lose a little top end; never echo (the user dislikes it)
             out = _filter(out, "lowpass", max(1200, 8000 / distance), order=2)
-            out = reverb(out, 1.0, min(0.6, 0.15 * distance))
 
     if movement in ("closer", "away"):
         ramp = np.linspace(0.25, 1.0, len(out)) if movement == "closer" else np.linspace(1.0, 0.25, len(out))
@@ -248,7 +272,76 @@ def position(audio, angle=None, distance=None, movement=None):
     return out.astype(np.float32)
 
 
+FAR_LEVELS = [1.3, 1.5, 1.9, 2.4, 3.0, 3.8, 5.0, 8000 / 1200]  # distances, matching the dulling in position()
+
+
+def _moving(audio, angle, distance):
+    """position() for a sound whose angle and distance change. One value every 10 ms."""
+    n = len(audio)
+    at = np.linspace(0, n, len(angle))
+    samples = np.arange(n)
+
+    def each(values):
+        return np.interp(samples, at, values).astype(np.float32)
+
+    m = audio.mean(axis=1)
+    level = np.interp(distance, FAR_LEVELS, range(len(FAR_LEVELS)))
+    if level.max() > 0:  # blend between copies that are duller and duller
+        blend = np.zeros(n, dtype=np.float32)
+        for i, far_away in enumerate(FAR_LEVELS):
+            share = np.clip(1 - np.abs(level - i), 0, 1)
+            if share.any():
+                copy = m if i == 0 else _filter(m, "lowpass", max(1200, 8000 / far_away), order=2)
+                blend += each(share) * copy
+        m = blend
+    behind = np.clip(-np.cos(np.radians(angle)), 0, None)
+    if behind.any():
+        b = each(behind)
+        m = ((1 - 0.7 * b) * m + 0.7 * b * _filter(m, "lowpass", 2200, order=2)) * (1 - 0.2 * b)
+    m = m * each(np.minimum(1.6, 1.0 / np.maximum(distance, 0.3)))
+    left, right = _pan_gains(angle)
+    return np.stack([m * each(left), m * each(right)], axis=1).astype(np.float32)
+
+
+def steady(values):
+    return float(np.ptp(values)) < 1e-3
+
+
+def place_sound(audio, angle, distance, wall, level=None):
+    """Put a sound on the stage. Every argument after the first is an array, one value every
+    10 ms. wall is how much of the sound comes through a closed door, from 0 to 1."""
+    def placed(clip):
+        if steady(angle) and steady(distance):
+            return position(clip, float(angle[0]), float(distance[0]))
+        return _moving(clip, angle, distance)
+
+    out = mix_wall(audio, wall, placed)
+    if level is not None and not (steady(level) and level[0] == 1):
+        out = out * envelope(level, len(out))
+    return out.astype(np.float32)
+
+
+def envelope(values, n):
+    """Stretch one value every 10 ms into one for every sample, ready to multiply stereo audio."""
+    return np.interp(np.arange(n), np.linspace(0, n, len(values)), values).astype(np.float32)[:, None]
+
+
+def mix_wall(audio, wall, placed):
+    if not np.any(wall):
+        return placed(audio)
+    behind = placed(muffled(audio))
+    if np.all(wall == 1):
+        return behind
+    w = envelope(wall, len(audio))
+    return placed(audio) * (1 - w) + behind * w
+
+
 EFFECTS = {
+    "through window": through_window,
+    "under blanket": under_blanket,
+    "turned away": turned_away,
+    "television": television,
+    "car radio": car_radio,
     "voice chat": voice_chat,
     "teamtalk": voice_chat,
     "announcer": announcer,

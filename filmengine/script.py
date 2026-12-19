@@ -12,6 +12,9 @@ The script format is described for writers in "Script guide.txt". In short:
     [sound: knock]
     [pause 2]
     [stop ambience, fade out 3]
+
+Lines such as [place: kitchen] and [move: Mara to sink] become Cue events, which stage.py
+carries out. Lines such as [do: ...] and [repeat 3] are worked out first, by expand.py.
 """
 
 import difflib
@@ -22,6 +25,7 @@ from pathlib import Path
 
 from .effects import EFFECTS
 from .errors import ScriptErrors, ScriptProblem
+from .expand import Expander
 
 # Words that change how a voice speaks. Each maps to adjustments that are
 # added together: rate (percent), pitch (Hz), gain (multiplier), effects.
@@ -73,7 +77,7 @@ SYNONYMS = {
     "computer speaker": "laptop speaker", "computer speakers": "laptop speaker",
     "laptop speakers": "laptop speaker", "from the laptop": "laptop speaker",
     "distant": "far", "far away": "far", "in the distance": "far",
-    "through a wall": "muffled", "behind door": "muffled",
+    "behind door": "muffled",
     "stuffy": "congested", "blocked nose": "congested", "with a cold": "congested",
     "flashback": "dream", "memory": "dream", "dreaming": "dream",
     "robotic": "robot", "ghostly": "ghost", "cavern": "cave",
@@ -86,6 +90,11 @@ SYNONYMS = {
     "ducking": "duck",
     "discord": "voice chat", "on discord": "voice chat", "on teamtalk": "voice chat", "voicechat": "voice chat",
     "pa": "announcer", "stadium": "announcer", "loudspeaker": "announcer", "tannoy": "announcer",
+    "through a wall": "muffled", "through the wall": "muffled",
+    "through a window": "through window", "through the window": "through window",
+    "under a blanket": "under blanket", "under the blanket": "under blanket", "under the covers": "under blanket",
+    "facing away": "turned away", "tv": "television", "on tv": "television", "on the television": "television",
+    "from the car radio": "car radio", "on the car radio": "car radio",
     "behind the door": "muffled", "behind a door": "muffled", "door": "muffled",
 }
 
@@ -104,19 +113,23 @@ DISTANCE_WORDS = {"close": 0.6, "near": 0.6, "very close": 0.35, "nearby": 0.8}
 MOVEMENTS = {
     "move left to right": "left to right", "left to right": "left to right",
     "move right to left": "right to left", "right to left": "right to left",
+    "from the left": "from left", "from left": "from left",
+    "from the right": "from right", "from right": "from right",
     "coming closer": "closer", "approaching": "closer", "getting closer": "closer",
     "going away": "away", "moving away": "away", "leaving": "away", "getting further": "away",
 }
 
 # "fade in 2", "delay 1.5 seconds", "volume 40%", "volume -6 db", "gain -6",
-# "rate -10%", "pitch +5hz", "pan -50", "angle 120", "distance 2"
+# "rate -10%", "pitch +5hz", "pan -50", "angle 120", "distance 2",
+# and for walking: "from angle 40", "from distance 2.5", "steps 6", "pace 0.55"
 NUMBER_SETTINGS = re.compile(
-    r"^(fade in|fade out|delay|skip|length|volume|gain|rate|speed|pitch|pan|angle|distance)\s*:?\s*"
+    r"^(fade in|fade out|from angle|from distance|delay|skip|length|volume|gain|rate|speed|pitch|pan|angle|distance|steps|pace)\s*:?\s*"
     r"([+-]?\d+(?:\.\d+)?)\s*(%|hz|db|s|sec|secs|second|seconds)?$"
 )
 
 AUDIO_CHANNELS = {"music": "music", "ambience": "ambience", "ambient": "ambience",
                   "background": "background", "atmosphere": "ambience"}
+AT = re.compile(r"^(?:at|beside|next to)\s+(?:the\s+)?(.+)$")
 SOUND_WORDS = {"sound", "sfx", "effect sound", "sound effect", "play"}
 SETTINGS = {"title", "gap", "ending", "format", "cast", "scene", "note", "notes", "author", "by"}
 
@@ -147,18 +160,30 @@ class Options:
     skip: float = 0.0
     length: float | None = None
     feeling: str | None = None
+    from_angle: float | None = None
+    from_distance: float | None = None
+    steps: int | None = None
+    pace: float | None = None
+    at: str | None = None    # the name of a spot, door or character on the stage
+    words: list = field(default_factory=list)   # the plain words used, so [avoid: ...] can find them
 
     def combined_with(self, other):
         """Cast options plus line options: numbers add up, effects stack."""
         merged = Options(**{k: getattr(other, k) for k in self.__dataclass_fields__})
         merged.effects = self.effects + other.effects
+        merged.words = self.words + other.words
         merged.gain = self.gain * other.gain
         merged.rate = self.rate + other.rate
         merged.pitch = self.pitch + other.pitch
         for name in ("angle", "distance", "movement", "feeling"):
             if getattr(other, name) is None:
                 setattr(merged, name, getattr(self, name))
+        if other.at is None and not other.says_where():
+            merged.at = self.at
         return merged
+
+    def says_where(self):
+        return self.angle is not None or self.distance is not None or self.movement is not None
 
 
 class OptionError(Exception):
@@ -167,6 +192,7 @@ class OptionError(Exception):
 
 def _apply_word(opts, word):
     word = SYNONYMS.get(word, word)
+    opts.words.append(word)
     if word in SPEECH_STYLES:
         style = SPEECH_STYLES[word]
         opts.rate += style.get("rate", 0)
@@ -189,6 +215,7 @@ def _apply_word(opts, word):
     elif word in ("normal", "none", ""):
         pass
     else:
+        opts.words.pop()
         return False
     return True
 
@@ -209,6 +236,14 @@ def _apply_number(opts, match):
         opts.angle = value
     elif name == "distance":
         opts.distance = max(0.1, value)
+    elif name == "from angle":
+        opts.from_angle = value
+    elif name == "from distance":
+        opts.from_distance = max(0.1, value)
+    elif name == "steps":
+        opts.steps = max(1, min(60, int(value)))
+    elif name == "pace":
+        opts.pace = max(0.2, min(2.0, value))
     elif name == "fade in":
         opts.fade_in = value
     elif name == "fade out":
@@ -242,12 +277,16 @@ def parse_options(text):
             for w in words:
                 _apply_word(opts, w)
             continue
+        match = AT.match(piece)
+        if match:
+            opts.at = match.group(1)
+            continue
         raise OptionError(_unknown_word_message(piece))
     return opts
 
 
 def _unknown_word_message(piece):
-    setting = re.match(r"^(fade in|fade out|delay|skip|length|volume|gain|rate|speed|pitch|pan|angle|distance)\b", piece)
+    setting = re.match(r"^(fade in|fade out|from angle|from distance|delay|skip|length|volume|gain|rate|speed|pitch|pan|angle|distance|steps|pace)\b", piece)
     if setting:
         return f'"{piece}" needs a number written in digits, like  {setting.group(1)} 2'
     words = difflib.get_close_matches(piece, all_option_words(), n=6, cutoff=0.6)
@@ -286,6 +325,15 @@ class Sound:
 
 
 @dataclass
+class Walk:
+    """Footsteps from one place to another: the name is the start of a set of step files,
+    such as Foot_Wood_ShoesWalk for Foot_Wood_ShoesWalk01 to Foot_Wood_ShoesWalk25."""
+    name: str
+    options: Options
+    line_number: int
+
+
+@dataclass
 class StartChannel:
     channel: str
     name: str
@@ -313,6 +361,30 @@ class Scene:
 
 
 @dataclass
+class Cue:
+    """Something that changes the stage, such as [move: Mara to sink]. action is the word before
+    the colon. words holds the named parts, such as {"to": "sink", "sound": "rain"}."""
+    action: str
+    name: str
+    options: Options
+    line_number: int
+    words: dict = field(default_factory=dict)
+    defining: bool = False   # in a shared file, places are only described, not entered
+
+
+@dataclass
+class SideStart:
+    """An action told not to wait: what follows, up to SideEnd, runs on its own clock."""
+    delay: float
+    line_number: int
+
+
+@dataclass
+class SideEnd:
+    line_number: int
+
+
+@dataclass
 class Script:
     path: Path
     title: str
@@ -321,6 +393,8 @@ class Script:
     gap: float = 0.5
     ending: float = 3.0
     formats: list = field(default_factory=lambda: ["ogg"])
+    sources: list = field(default_factory=list)   # the expand.Source of each event
+    avoid: dict = field(default_factory=dict)     # what not to use -> what to use instead, or ""
 
 
 CAST_LINE = re.compile(r"^([^:=\[\]()]{1,40}?)\s*=\s*(.+)$")
@@ -344,12 +418,14 @@ def parse_script(path):
     problems = []
     cast = {}
 
-    def problem(number, message):
-        problems.append(ScriptProblem(number, lines[number - 1], message))
+    def problem(source, message):
+        problems.append(source_problem(source, message, lines))
+
+    sources = Expander(path, read_text, problem).run(lines)
 
     # First pass: the cast, so we know which names are characters.
-    for number, raw in enumerate(lines, 1):
-        text = _strip_note(raw)
+    for source in sources:
+        number, text = source.number, _strip_note(source.text)
         match = CAST_LINE.match(text)
         if not match or text.startswith("["):
             continue
@@ -359,18 +435,27 @@ def parse_script(path):
         try:
             options = parse_options(parts[1]) if len(parts) > 1 else Options()
         except OptionError as e:
-            problem(number, f"In the voice for {name}: {e}")
+            problem(source, f"In the voice for {name}: {e}")
             options = Options()
         if name.lower() in cast:
-            problem(number, f"{name} is in the cast twice. Keep only one line for them.")
+            problem(source, f"{name} is in the cast twice. Keep only one line for them.")
         cast[name.lower()] = CastMember(name, voice, options, number)
 
     script = Script(path=path, title=path.parent.name, cast=cast, events=[])
 
     # Second pass: everything else.
     last_line = None
-    for number, raw in enumerate(lines, 1):
-        text = _strip_note(raw)
+    sides = 0
+    for source in sources:
+        number, text = source.number, _strip_note(source.text)
+        while len(script.sources) < len(script.events):
+            script.sources.append(previous)
+        previous = source
+        if source.marker:
+            last_line = None
+            sides += 1 if source.marker == "side start" else -1
+            script.events.append(SideStart(source.delay, number) if source.marker == "side start" else SideEnd(number))
+            continue
         if not text:
             last_line = None
             continue
@@ -381,7 +466,13 @@ def parse_script(path):
             if text.startswith("["):
                 if not text.endswith("]"):
                     raise OptionError("This line starts with [ but does not end with ]. Add a ] at the end.")
-                script.events.append(_parse_bracket(text[1:-1].strip(), number))
+                event = _parse_bracket(text[1:-1].strip(), number)
+                if source.file and source.called_from == number and not sides:
+                    event = _only_describes(event, source)
+                if isinstance(event, Cue) and event.action == "avoid":
+                    script.avoid[event.name.lower()] = event.words.get("use", "")
+                else:
+                    script.events.append(event)
                 last_line = None
                 continue
 
@@ -397,6 +488,8 @@ def parse_script(path):
                     raise OptionError(_unknown_speaker_message(name, cast))
                 if not words:
                     raise OptionError(f"{name} has nothing to say on this line. Put the words after the colon.")
+                if source.file and source.called_from == number:
+                    raise OptionError("A shared file can't have spoken lines, except inside an  [action: ...]")
                 options = parse_options(mods) if mods else Options()
                 last_line = Line(key, words, options, number)
                 script.events.append(last_line)
@@ -411,7 +504,12 @@ def parse_script(path):
                 "like  Narrator: Once upon a time.  Sounds and music go in square brackets, like  [sound: knock]."
             )
         except OptionError as e:
-            problem(number, str(e))
+            problem(source, str(e))
+
+    while len(script.sources) < len(script.events):
+        script.sources.append(previous)
+    for event, source in zip(script.events, script.sources):
+        _check_avoided(script, event, source, problem)
 
     if not cast:
         problems.append(ScriptProblem(0, "", "The script has no cast. Add a line such as  Narrator = Ryan  to choose a voice."))
@@ -419,8 +517,54 @@ def parse_script(path):
         problems.append(ScriptProblem(0, "", "Nobody says anything yet. Add a line such as  Narrator: Hello."))
 
     if problems:
-        raise ScriptErrors(problems)
+        raise ScriptErrors(sorted(problems, key=lambda p: p.line_number))
     return script
+
+
+def source_problem(source, message, lines=None):
+    """A ScriptProblem that says which file it is in, when it isn't the script itself."""
+    if source.file:
+        return ScriptProblem(source.number, source.text, f"In {source.file}, line {source.file_line}: {message}")
+    text = lines[source.number - 1] if lines else ""
+    return ScriptProblem(source.number, text, message)
+
+
+def _only_describes(event, source):
+    """A shared file sets things up. It can't make anything happen except inside its actions."""
+    if isinstance(event, Cue) and event.action in ("place", "spot", "door", "emitter", "feet", "avoid"):
+        event.defining = True
+        return event
+    raise OptionError("A shared file can only describe things: the cast, places, spots, doors, emitters, feet, "
+                      "values, avoid and actions. Put this inside an  [action: ...]  or in the script.")
+
+
+def _avoided(name, rules):
+    name = Path(name).stem.lower() if Path(name).suffix.lower() in (".wav", ".mp3", ".ogg", ".flac") else Path(name).name.lower()
+    for rule in rules:
+        if name == rule or (rule.endswith("*") and name.startswith(rule[:-1])):
+            return rule
+    return None
+
+
+def _check_avoided(script, event, source, problem):
+    if not script.avoid:
+        return
+    used = []
+    if isinstance(event, (Sound, StartChannel, Walk)):
+        used.append(event.name)
+    if isinstance(event, Cue):
+        used += [event.words[w] for w in ("sound", "opens", "closes", "floor", "with") if w in event.words]
+        if event.action == "feet":
+            used.append(event.words.get("set", ""))
+    options = getattr(event, "options", None)
+    used += options.words if options else []
+    if isinstance(event, Line):
+        used += script.cast[event.speaker].options.words
+    for name in dict.fromkeys(used):
+        rule = _avoided(name, script.avoid)
+        if rule:
+            instead = script.avoid[rule]
+            problem(source, f'The script says to avoid "{name}".' + (f" Use {instead} instead." if instead else ""))
 
 
 def _strip_note(raw):
@@ -493,10 +637,15 @@ def _parse_bracket(inner, number):
     if lower.startswith("scene"):
         return Scene(inner[5:].lstrip(" :"), number)
 
+    match = CUE.match(inner)
+    if match:
+        return _parse_cue(match.group(1).lower(), match.group(2), number)
+
     if ":" not in inner:
         raise OptionError(
             "I don't understand this. Square brackets can hold  [sound: name],  [music: name],  "
-            "[ambience: name],  [pause 2]  or  [stop music]."
+            "[ambience: name],  [walk: name],  [pause 2],  [stop music],  or a stage line such as  "
+            "[place: kitchen]  or  [move: Mara to sink]."
         )
     kind, rest = inner.split(":", 1)
     kind = kind.strip().lower()
@@ -506,6 +655,10 @@ def _parse_bracket(inner, number):
         raise OptionError(f"Put the name of a sound after  {kind}:")
     options = parse_options(parts[1]) if len(parts) > 1 else Options()
 
+    if kind in ("walk", "walking", "steps", "footsteps"):
+        if options.loop:
+            raise OptionError("A walk can't loop. Use steps to say how many footsteps, like  steps 8")
+        return Walk(name, options, number)
     if kind in SOUND_WORDS:
         if options.loop:
             # A looping sound keeps going like music, until [stop name].
@@ -516,5 +669,73 @@ def _parse_bracket(inner, number):
         options.loop = not options.once
         return StartChannel(AUDIO_CHANNELS[kind], name, options, number)
     raise OptionError(
-        f'I don\'t know "{kind}". Use sound, music, ambience or background before the colon.'
+        f'I don\'t know "{kind}". Use sound, walk, music, ambience or background before the colon.'
     )
+
+
+# ---------------------------------------------------------------- the stage
+
+CUE = re.compile(r"^(place|spot|door|emitter|feet|put|move|start|listener|follow|open|close|avoid)\b\s*:?\s*(.*)$",
+                 re.IGNORECASE)
+CLAUSE = re.compile(r"^(to|at|from|near|sound|floor|opens|closes|with|use)\s+(?:the\s+)?(.+)$", re.IGNORECASE)
+# Which named parts each cue takes.
+CUE_WORDS = {
+    "place": {"from", "near", "floor"}, "spot": set(), "door": {"to", "opens", "closes"},
+    "emitter": {"sound", "at"}, "feet": set(), "put": {"at", "to"}, "move": {"to", "at", "with"},
+    "start": set(), "listener": set(), "follow": set(), "open": set(), "close": set(), "avoid": {"use"},
+}
+CUE_EXAMPLES = {
+    "place": "[place: Kitchen]", "spot": "[spot: sink, angle -30, distance 0.9]",
+    "door": "[door: front door, to porch, angle 35, distance 3]",
+    "emitter": "[emitter: fridge, sound fridge-hum, angle -50, distance 1.4]", "feet": "[feet: Mara, Foot_Wood_BareWalk]",
+    "put": "[put: Mara at sink]", "move": "[move: Mara to sink]", "start": "[start: fridge]",
+    "listener": "[listener: at sink]", "follow": "[follow: Mara]", "open": "[open: front door]",
+    "close": "[close: front door]", "avoid": "[avoid: door-slam, use door-close]",
+}
+
+
+def _parse_cue(action, rest, number):
+    example = CUE_EXAMPLES[action]
+    parts = [p.strip() for p in rest.split(",")]
+    name, words, others, always = parts[0], {}, [], False
+    if action in ("put", "move", "listener", "start", "follow"):
+        # "Mara to the sink" or "at sink"
+        match = re.match(r"^(.*?)\s*\b(?:to|at)\s+(?:the\s+)?(.+)$", name, re.IGNORECASE)
+        if action in ("put", "move") and match and match.group(1):
+            name, words["to"] = match.group(1), match.group(2)
+        elif action == "listener" and match and not match.group(1):
+            name = match.group(2)
+    if not name:
+        raise OptionError(f"There is something missing here. It should look like  {example}")
+    if action in ("place", "spot", "door", "emitter") and (re.search(r"[{}=:()]|\band\b", name, re.IGNORECASE)):
+        raise OptionError(f'"{name}" can\'t be used as a name. Leave out the word "and" and any symbols.')
+    if action == "feet":
+        if len(parts) != 2 or not parts[1]:
+            raise OptionError(f"Give the character and their set of footsteps, like  {example}")
+        return Cue(action, name, Options(), number, {"set": parts[1]})
+    for part in parts[1:]:
+        if action == "avoid":
+            part = re.sub(r"\s+instead$", "", part, flags=re.IGNORECASE)
+        match = CLAUSE.match(part)
+        if part.lower() in ("always on", "always") and action == "emitter":
+            always = True
+        elif part.lower() in ("open", "closed") and action == "door":
+            words["state"] = part.lower()
+        elif match and not NUMBER_SETTINGS.match(part.lower()) and match.group(1).lower() in CUE_WORDS[action]:
+            words[match.group(1).lower()] = match.group(2)
+        elif part:
+            others.append(part)
+    if "at" in words and action in ("put", "move"):
+        words["to"] = words.pop("at")
+    options = parse_options(",".join(others)) if others else Options()
+    if options.at:
+        raise OptionError(f'"at {options.at}" doesn\'t belong here. It should look like  {example}')
+    if options.loop and action != "emitter":
+        raise OptionError(f"This can't loop. It should look like  {example}")
+    if "near" in words:
+        words["from"] = words.pop("near")
+    if action in ("put", "move") and "to" in words and (options.angle is not None or options.distance is not None):
+        raise OptionError("Give either a spot or an angle and distance, not both.")
+    if always:
+        words["always"] = "yes"
+    return Cue(action, name, options, number, words)

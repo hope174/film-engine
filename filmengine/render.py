@@ -1,27 +1,38 @@
 """Turns a parsed Script into finished audio files."""
 
 import difflib
+import random
 import re
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 
-from . import audio, builtin_sounds, effects, local_voices, tts, voices
+from . import audio, builtin_sounds, effects, local_voices, mixcheck, stage, tts, voices
 from .audio import SAMPLE_RATE
 from .errors import FilmError, ScriptErrors, ScriptProblem
 from .paths import SHARED_SOUNDS_DIR, SOUND_FOLDERS_FILE
-from .script import Line, Pause, Scene, Sound, StartChannel, Stop
+from .script import (Cue, Line, Options, Pause, Scene, SideEnd, SideStart, Sound, StartChannel, Stop, Walk,
+                     source_problem)
+from .stage import StageError, World
 
 DEFAULT_STOP_FADE = 1.0
 DUCK_LEVEL = 0.35  # music under speech drops to this share of its volume
 RECORDING_FOLDERS = ("voice", "recordings")
+WALK_STEPS = 6       # footsteps in a walk when the script doesn't say
+WALK_PACE = 0.55     # seconds between footsteps
 
 
 @dataclass
 class Placed:
     start: float
     audio: np.ndarray
+    kind: str = "sound"   # "speech", "sound" or "step"
+    label: str = ""
+    scene: str = ""
+    source: object = None   # where it is on the stage, worked out once the whole film is laid out
+    options: object = None
 
 
 @dataclass
@@ -33,6 +44,8 @@ class Running:
     options: object
     end: float | None = None
     fade_out: float = DEFAULT_STOP_FADE
+    source: object = None
+    fills: str | None = None   # the place this sound fills, for an emitter with no spot
 
 
 def _fmt_time(seconds):
@@ -84,6 +97,12 @@ class SoundFinder:
                     if (folder / f"{name}{ext}").is_file():
                         return folder / f"{name}{ext}"
         return self.index().get((wanted.stem if has_ext else wanted.name).lower())
+
+    def steps(self, name):
+        """The step files of a walk: Foot_Wood_ShoesWalk finds Foot_Wood_ShoesWalk01, 02 and so on."""
+        prefix = Path(name).name.lower()
+        return sorted(key for key in self.index()
+                      if key.startswith(prefix) and key[len(prefix):].isdigit())
 
     def find(self, name):
         """Returns audio, or raises FilmError with suggestions."""
@@ -145,15 +164,135 @@ def _check(script, finder):
             resolved[key] = voices.resolve(member.voice)
         except FilmError as e:
             problems.append(ScriptProblem(member.line_number, "", f"The voice for {member.name}: {e}"))
-    for event in script.events:
+
+    def missing_steps(name):
+        return (f'I can\'t find any footstep files starting with "{name}" and ending in a number, '
+                f"such as {name}01. A walk needs a set of single steps.")
+
+    told = set()
+    for event, source in zip(script.events, script.sources):
+        wanted, step_sets = [], []
         if isinstance(event, (Sound, StartChannel)):
+            wanted = [event.name]
+        elif isinstance(event, Walk):
+            step_sets = [event.name]
+        elif isinstance(event, Cue):
+            wanted = [event.words[w] for w in ("sound", "opens", "closes") if w in event.words]
+            step_sets = [event.words[w] for w in ("floor", "with", "set") if w in event.words]
+        messages = [missing_steps(name) for name in step_sets if not finder.steps(name)]
+        for name in wanted:
             try:
-                finder.find(event.name)
+                finder.find(name)
             except FilmError as e:
-                problems.append(ScriptProblem(event.line_number, "", str(e)))
+                messages.append(str(e))
+        for message in messages:
+            if (source.number, source.file_line, message) not in told:
+                told.add((source.number, source.file_line, message))
+                problems.append(source_problem(source, message))
+    _, stage_problems = rehearse(script)
+    problems += stage_problems
     if problems:
         raise ScriptErrors(sorted(problems, key=lambda p: p.line_number))
     return resolved
+
+
+def _where(event, world):
+    """The stage position of a line or sound, or None to use its own angle and distance."""
+    opts = event.options
+    if isinstance(event, Line):
+        character = event.speaker
+        if opts.at is None and not opts.says_where() and world.is_placed(character):
+            world.check_heard(character)
+            return stage.Source(character=character)
+    if opts.at is None:
+        return None
+    if opts.says_where():
+        raise StageError(f"Give either  at {opts.at}  or an angle and distance, not both.")
+    source = world.find(opts.at)
+    if source.character:
+        world.check_heard(source.character)
+    return source
+
+
+def rehearse(script, last_line=None):
+    """Go through the script's stage directions without making any sound, pretending each event
+    takes a second. Returns (the World, problems). last_line stops after that line of the script."""
+    world, problems, t = World(), [], 0.0
+    world.playing = {}
+    told = set()
+    for event, source in zip(script.events, script.sources):
+        if last_line is not None and source.called_from > last_line:
+            break
+        t += 1.0
+        try:
+            if isinstance(event, Cue):
+                _apply_cue(event, world, t, world.playing)
+            elif isinstance(event, (Line, Sound, StartChannel)):
+                _where(event, world)
+                if isinstance(event, StartChannel):
+                    world.playing[event.channel] = event.name
+            elif isinstance(event, Walk) and event.options.at:
+                raise StageError("A walk takes angles and distances. To walk to a spot, write  [move: Name to spot]")
+            elif isinstance(event, Stop):
+                _note_stop(event, world)
+                for key in list(world.playing):
+                    if event.target in ("all", key, Path(world.playing[key]).stem.lower()):
+                        del world.playing[key]
+        except StageError as e:
+            key = (source.number, source.file_line, str(e))
+            if key not in told:
+                told.add(key)
+                problems.append(source_problem(source, str(e)))
+    world.time = t + 60.0  # long enough for everyone to have arrived
+    return world, problems
+
+
+def _note_stop(event, world):
+    world.silenced |= set(world.emitters) if event.target == "all" else {event.target} & set(world.emitters)
+
+
+def _apply_cue(cue, world, t, playing=()):
+    """Carry out a stage direction. Returns (what happened, details) for the film to act on:
+    ("start", emitter names), ("walk", Walked), ("door", Door) or ("", None)."""
+    words, opts, name = cue.words, cue.options, cue.name
+    if cue.action == "place":
+        key = world.add_place(name, opts.angle, opts.distance, words.get("from"), words.get("floor"))
+        if not cue.defining:
+            world.enter(key, t)
+    elif cue.action == "spot":
+        world.add_spot(name, opts.angle, opts.distance)
+    elif cue.action == "door":
+        world.add_door(name, words.get("to"), words.get("opens"), words.get("closes"), opts, words.get("state") == "open")
+    elif cue.action == "emitter":
+        world.add_emitter(name, words.get("sound"), words.get("at"), opts, "always" in words)
+    elif cue.action == "feet":
+        world.feet[name.lower()] = words["set"]
+    elif cue.action == "put":
+        world.put(name, words.get("to"), opts.angle, opts.distance, t)
+    elif cue.action == "move":
+        return "walk", world.move(name, words.get("to"), opts, words.get("with"), t)
+    elif cue.action == "listener":
+        world.listen_from(name, t)
+    elif cue.action == "follow":
+        world.follow(name, t)
+    elif cue.action in ("open", "close"):
+        return "door", world.set_door(name, cue.action == "open", t + (0.2 if cue.action == "open" else 0.4))
+    elif cue.action == "start":
+        key = world.emitter(name)
+        world.silenced.discard(key)
+        if world.emitters[key].place is None and not world.here:
+            raise StageError("Start with a place, such as  [place: Kitchen]")
+        _start(world, [key], playing)
+        return "start", [key]
+    begin = [k for k in world.starting_here() if k not in playing] if world.here and not cue.defining else []
+    _start(world, begin, playing)
+    return ("start", begin) if begin else ("", None)
+
+
+def _start(world, keys, playing):
+    for key in keys:
+        if isinstance(playing, dict) and key not in playing and getattr(world, "playing", None) is playing:
+            playing[key] = world.emitters[key].sound
 
 
 def check(script):
@@ -199,6 +338,14 @@ def render(script, output_base, formats, say=print):
     t = 0.0
     last_line_start = 0.0
     last_was_line = False
+    scene = ""
+    world = World()
+    clocks = []       # the times to go back to when an action that runs by itself ends
+    heard_at = {}     # where each character last spoke, to notice someone jumping across the room
+    notes = []        # (time, words) for the mix check
+
+    side_ends = 0.0
+    source_of = {id(e): s for e, s in zip(script.events, script.sources)}
 
     def stop_channel(key, at, fade):
         item = running.pop(key)
@@ -216,9 +363,11 @@ def render(script, output_base, formats, say=print):
             else:
                 clip = audio.load(speech[requests[id(event)]])
             spoken_length = audio.seconds(clip)
-            clip = _shape(clip, opts)
+            source = _where(event, world)
+            clip = _shape(clip, opts, source)
             start = (last_line_start if opts.overlap else t) + opts.delay
-            placed.append(Placed(start, clip))
+            placed.append(Placed(start, clip, "speech", f"{ids[id(event)]} {member.name}", scene, source, opts))
+            _notice_jump(heard_at, notes, event.speaker, member.name, opts, source, start, scene)
             speech_spans.append((start, start + spoken_length))
             log.append(f"{_fmt_time(start)}  {ids[id(event)]}  {member.name}: {event.text}")
             last_line_start = start
@@ -227,14 +376,29 @@ def render(script, output_base, formats, say=print):
             last_was_line = True
         elif isinstance(event, Sound):
             opts = event.options
-            clip = _shape(audio.trim(finder.find(event.name), opts.skip, opts.length), opts)
+            source = _where(event, world)
+            clip = _shape(audio.trim(finder.find(event.name), opts.skip, opts.length), opts, source)
             start = t + opts.delay
             if last_was_line and not opts.nowait:
                 start = max(0.0, start - script.gap / 2)  # a sound needs less gap than speech
-            placed.append(Placed(start, clip))
+            placed.append(Placed(start, clip, "sound", event.name, scene, source, opts))
             log.append(f"{_fmt_time(start)}  [sound: {event.name}]")
             if not opts.nowait:
                 t = start + audio.seconds(clip)
+            last_was_line = False
+        elif isinstance(event, Walk):
+            opts = event.options
+            start = t + opts.delay
+            if last_was_line and not opts.nowait:
+                start = max(0.0, start - script.gap / 2)
+            steps = _walk(event, finder, start)
+            heard_at.clear()  # someone has walked, so a new position is no surprise
+            for when, clip in steps:
+                placed.append(Placed(when, clip, "step", event.name, scene))
+            end = steps[-1][0] + audio.seconds(steps[-1][1])
+            log.append(f"{_fmt_time(start)}  [walk: {event.name}, {len(steps)} steps, until {_fmt_time(end)}]")
+            if not opts.nowait:
+                t = end
             last_was_line = False
         elif isinstance(event, StartChannel):
             opts = event.options
@@ -244,13 +408,66 @@ def render(script, output_base, formats, say=print):
             if opts.reverse:
                 clip = clip[::-1]
             clip = effects.apply(clip, opts.effects)
-            if opts.movement is None:
+            source = _where(event, world)
+            if opts.movement is None and source is None:
                 clip = effects.position(clip, opts.angle, opts.distance)
-            running[event.channel] = Running(event.channel, event.name, t + opts.delay, clip, opts,
+            running[event.channel] = Running(event.channel, event.name, t + opts.delay, clip, opts, source=source,
                                              fade_out=opts.fade_out if opts.fade_out is not None else DEFAULT_STOP_FADE)
             log.append(f"{_fmt_time(t)}  [{event.channel} starts: {event.name}]")
             last_was_line = False
+        elif isinstance(event, Cue):
+            if event.defining:
+                _apply_cue(event, world, t, running)
+                continue
+            begin = t + event.options.delay
+            result, details = _apply_cue(event, world, begin, running)
+            if event.action in ("place", "put", "listener", "follow"):
+                log.append(f"{_fmt_time(begin)}  [{_cue_words(event)}]")
+                heard_at.clear()
+            if result == "start":
+                for key in details:
+                    if key in running:
+                        stop_channel(key, begin, 0.5)
+                    running[key] = _emitter_running(world, key, event, finder, begin)
+                    log.append(f"{_fmt_time(running[key].start)}  [{key} starts: {running[key].name}]")
+            elif result == "walk":
+                heard_at.clear()
+                clips = _move_steps(event, details, finder, begin, turn=source_of[id(event)].turn)
+                for when, clip in clips:
+                    placed.append(Placed(when, clip, "step", details.sound, scene,
+                                         stage.Source(character=details.character), event.options))
+                end = begin + (details.steps - 1) * details.pace
+                name = world.spoken(details.character)
+                log.append(f"{_fmt_time(begin)}  [{name} walks to {details.target}, {details.steps} steps, "
+                           f"until {_fmt_time(end)}]" + ("" if clips else "  (no footsteps: no floor or feet set)"))
+                if not event.options.nowait:
+                    t = end + 0.2
+            elif result == "door":
+                log.append(f"{_fmt_time(begin)}  [{details.name} {'opens' if event.action == 'open' else 'closes'}]")
+                sound = details.opens if event.action == "open" else details.closes
+                if sound:
+                    opts = details.options.combined_with(event.options)
+                    for word in ("length", "skip", "fade_in", "fade_out"):
+                        if not getattr(opts, word):
+                            setattr(opts, word, getattr(details.options, word))
+                    source = world.find(details.name)
+                    if world.here in (details.place, details.to):
+                        source.place = world.here
+                    clip = _shape(audio.trim(finder.find(sound), opts.skip, opts.length), opts, source)
+                    placed.append(Placed(begin, clip, "sound", sound, scene, source, opts))
+                    if not event.options.nowait:
+                        t = begin + audio.seconds(clip)
+            if event.action in ("move", "open", "close"):
+                last_was_line = False
+        elif isinstance(event, SideStart):
+            clocks.append((t, last_line_start, last_was_line))
+            t += event.delay
+            last_was_line = False
+        elif isinstance(event, SideEnd):
+            side_ends = max(side_ends, t)
+            t, last_line_start, last_was_line = clocks.pop()
         elif isinstance(event, Stop):
+            _note_stop(event, world)
             targets = list(running) if event.target == "all" else [
                 key for key, item in running.items()
                 if event.target in (key, Path(item.name).stem.lower(), item.name.lower())]
@@ -264,6 +481,7 @@ def render(script, output_base, formats, say=print):
             t += event.seconds
             last_was_line = False
         elif isinstance(event, Scene):
+            scene = event.name
             log.append(f"{_fmt_time(t)}  Scene: {event.name}")
 
     if last_was_line:
@@ -272,49 +490,204 @@ def render(script, output_base, formats, say=print):
     for key in list(running):
         stop_channel(key, total, max(DEFAULT_STOP_FADE, min(script.ending, 3.0)))
     total = max([total] + [p.start + audio.seconds(p.audio) for p in placed])
+    if side_ends > t + script.ending:
+        notes.append((t, "An action that was told not to wait is still going when the film ends."))
 
     # 3. Mix.
     say("Mixing...")
+    if world.here:
+        world.finish(total + 1)
+        for p in placed:
+            if p.source:
+                p.audio = _on_stage(p.audio, p.source, world, p.start, p.options)
     n = int(np.ceil(total * SAMPLE_RATE)) + 1
     mix = np.zeros((n, 2), dtype=np.float32)
     for p in placed:
         _add(mix, p.audio, p.start)
     duck = _duck_envelope(speech_spans, n)
+    beds = []
     for item in finished:
         start = max(item.start, 0.0)
         length = int((item.end - start) * SAMPLE_RATE)
         if length <= 0:
             continue
         opts = item.options
-        clip = audio.loop_to(item.audio, length) if opts.loop else item.audio[:length]
-        if opts.movement is not None:  # moves across the whole time it plays
+        if not opts.loop:
+            clip = item.audio[:length]
+        elif item.channel == "music":
+            clip = audio.loop_to(item.audio, length)  # blending would break the beat
+        else:
+            clip = audio.seamless_loop(item.audio, length)
+        if item.source:
+            clip = effects.place_sound(clip, *world.heard(item.source, start, audio.seconds(clip)))
+        elif item.fills:
+            clip = _fill_place(clip, item.fills, world, start)
+        elif opts.movement is not None:  # moves across the whole time it plays
             clip = effects.position(clip, opts.angle, opts.distance, opts.movement)
         fade_out = min(item.fade_out, audio.seconds(clip))
         clip = audio.fade(clip, opts.fade_in, fade_out) * opts.gain * _default_level(item.channel)
+        if item.channel == "music" and item.end < total - 0.1 and len(item.audio) > 60 * SAMPLE_RATE \
+                and length < len(item.audio) - SAMPLE_RATE:
+            notes.append((item.end, f"The song {item.name} is cut off {_fmt_time((len(item.audio) - length) / SAMPLE_RATE)} "
+                          "before its end."))
         # Music dips under speech unless told "no duck"; other sounds only if told "duck".
-        if opts.duck if opts.duck is not None else item.channel == "music":
+        ducked = opts.duck if opts.duck is not None else item.channel == "music"
+        beds.append((start, clip, item.name, "sound" if item.channel not in _CHANNEL_NAMES else item.channel, ducked))
+        if ducked:
             i = int(start * SAMPLE_RATE)
             clip = clip * duck[i:i + len(clip)][:, None]
         _add(mix, clip, start)
 
     peak = float(np.abs(mix).max())
-    if peak > 0:
-        mix *= 0.89 / peak  # about -1 dB: as loud as possible without clipping
+    scale = 0.89 / peak if peak > 0 else 1.0  # about -1 dB: as loud as possible without clipping
+    check_lines = mixcheck.report(
+        [(p.start, p.audio, p.label, p.scene) for p in placed if p.kind == "speech"],
+        [(p.start, p.audio, p.label, p.scene) for p in placed if p.kind == "sound"],
+        beds, mix, scale, total, script.ending, notes)
+    mix *= scale
 
     written = [audio.save(mix, Path(f"{output_base}.{fmt}"), title=script.title) for fmt in formats]
     timeline_path = Path(f"{output_base} - timeline.txt")
     timeline_path.write_text(
-        f"{script.title}\nLength {_fmt_time(total)}\n\n" + "\n".join(log) + "\n", encoding="utf-8")
+        f"{script.title}\nLength {_fmt_time(total)}\n\n" + "\n".join(log + check_lines) + "\n", encoding="utf-8")
     return list(dict.fromkeys(written)), total
 
 
-def _shape(clip, opts):
+def _cue_words(cue):
+    to = cue.words.get("to")
+    where = f" at {to}" if to else "" if cue.options.angle is None and cue.options.distance is None else \
+        f" at angle {cue.options.angle or 0:.0f}, distance {cue.options.distance or 1:g}"
+    return f"{cue.action}: {cue.name}{where}"
+
+
+def _notice_jump(heard_at, notes, key, name, opts, source, start, scene):
+    """Note it when someone is suddenly heard from somewhere else without walking there."""
+    if source or opts.movement:
+        heard_at.pop(key, None)
+        return
+    angle, distance = opts.angle or 0.0, opts.distance or 1.0
+    before = heard_at.get(key)
+    heard_at[key] = (scene, angle, distance)
+    if before and before[0] == scene:
+        turn = abs((angle - before[1] + 180) % 360 - 180)
+        if turn > 60 or max(distance, before[2]) / min(distance, before[2]) > 2:
+            notes.append((start, f"{name} is suddenly heard from somewhere else, with no footsteps. "
+                          "Add a walk or a move if they went there."))
+
+
+def _emitter_running(world, key, cue, finder, t):
+    """Start an emitter: a loop with no gaps, from its spot or filling its place."""
+    emitter = world.emitters[key]
+    opts = emitter.options
+    if cue.action == "start":
+        opts = opts.combined_with(cue.options)
+        opts.fade_in = cue.options.fade_in or emitter.options.fade_in
+        opts.skip, opts.length = emitter.options.skip, emitter.options.length
+        opts.fade_out = emitter.options.fade_out
+    else:  # it was already going before we got here, so let it arrive with the place
+        opts = opts.combined_with(Options())
+        opts.skip, opts.length, opts.fade_out = (getattr(emitter.options, k) for k in ("skip", "length", "fade_out"))
+        opts.fade_in = emitter.options.fade_in or 1.0
+        t = max(0.0, t - 0.5)
+    opts.loop = not emitter.options.once
+    clip = effects.apply(audio.trim(finder.find(emitter.sound), opts.skip, opts.length), opts.effects)
+    return Running(key, emitter.sound, t, clip, opts,
+                   fade_out=opts.fade_out if opts.fade_out is not None else DEFAULT_STOP_FADE,
+                   source=world.find(emitter.target) if emitter.target else None,
+                   fills=emitter.place if not emitter.target else None)
+
+
+def _fill_place(clip, place, world, start):
+    """A sound all around the listener while they are in its place, heard from there when they aren't."""
+    inside = world.inside(place, start, audio.seconds(clip))
+    if inside.all():
+        return clip
+    middle = stage.Source(position=world.places[place].origin, place=place)
+    outside = effects.place_sound(clip, *world.heard(middle, start, audio.seconds(clip)))
+    share = effects.envelope(inside, len(clip))
+    return clip * share + outside * (1 - share)
+
+
+def _on_stage(clip, source, world, start, opts):
+    clip = effects.place_sound(clip, *world.heard(source, start, audio.seconds(clip)))
+    return audio.fade(clip, opts.fade_in, opts.fade_out or 0.0)
+
+
+def _shape(clip, opts, source=None):
+    """Everything a clip's options ask for. A clip with a source is positioned later, on the stage."""
     if opts.reverse:
         clip = clip[::-1]
     clip = effects.apply(clip, opts.effects)
-    clip = effects.position(clip, opts.angle, opts.distance, opts.movement)
-    clip = audio.fade(clip, opts.fade_in, opts.fade_out or 0.0)
+    if source is None:
+        clip = effects.position(clip, opts.angle, opts.distance, opts.movement)
+        clip = audio.fade(clip, opts.fade_in, opts.fade_out or 0.0)
     return (clip * opts.gain).astype(np.float32)
+
+
+_CHANNEL_NAMES = ("music", "ambience", "background")
+
+
+def _move_steps(event, walked, finder, start, turn):
+    """The footsteps of a move. Like _walk, but the stage says where each one is heard from."""
+    if not walked.sound:
+        return []
+    opts = event.options
+    rng = random.Random(zlib.crc32(f"{walked.sound}:{event.line_number}:{turn}".encode()))
+    clips = []
+    for i, name in enumerate(_step_order(finder.steps(walked.sound), walked.steps, rng)):
+        clip = audio.trim(finder.find(name), opts.skip, opts.length)
+        clip = effects.apply(clip, opts.effects) * opts.gain * rng.uniform(0.85, 1.1)
+        when = start + i * walked.pace + (rng.uniform(-0.04, 0.04) * walked.pace if i else 0.0)
+        clips.append((when, clip.astype(np.float32)))
+    return clips
+
+
+def _step_order(names, count, rng):
+    """count step files in a shuffled order, with no file twice in a row."""
+    order = []
+    while len(order) < count:
+        batch = names[:]
+        rng.shuffle(batch)
+        if order and len(batch) > 1 and batch[0] == order[-1]:
+            batch.append(batch.pop(0))
+        order += batch
+    return order[:count]
+
+
+def _walk(event, finder, start):
+    """Lay out the footsteps of a walk. Returns [(start, clip)].
+
+    The steps go from the from angle and distance to the angle and distance, using the
+    step files in a shuffled order with no file twice in a row. Timing and loudness vary
+    a little, like real walking, and the last steps slow down as the walker arrives.
+    The same script line always gives the same steps."""
+    opts = event.options
+    names = finder.steps(event.name)
+    rng = random.Random(zlib.crc32(f"{event.name}:{event.line_number}".encode()))
+    count = opts.steps or WALK_STEPS
+    pace = opts.pace or WALK_PACE
+    end_angle = opts.angle if opts.angle is not None else 0.0
+    end_distance = opts.distance if opts.distance is not None else 1.0
+    from_angle = opts.from_angle if opts.from_angle is not None else end_angle
+    from_distance = opts.from_distance if opts.from_distance is not None else end_distance
+
+    order = _step_order(names, count, rng)
+    steps = []
+    when = start
+    for i in range(count):
+        share = i / (count - 1) if count > 1 else 1.0
+        step_opts = type(opts)(**{k: getattr(opts, k) for k in opts.__dataclass_fields__})
+        step_opts.angle = from_angle + (end_angle - from_angle) * share
+        step_opts.distance = from_distance + (end_distance - from_distance) * share
+        step_opts.movement = None
+        step_opts.gain = opts.gain * rng.uniform(0.85, 1.1)
+        clip = _shape(audio.trim(finder.find(order[i]), opts.skip, opts.length), step_opts)
+        steps.append((when, clip))
+        gap = pace * rng.uniform(0.92, 1.08)
+        if i >= count - 3:  # slowing down to stop
+            gap *= 1.12 if i == count - 3 else 1.25
+        when += gap
+    return steps
 
 
 def _default_level(channel):

@@ -34,6 +34,7 @@ All `.bat` files call `filmengine\run.bat`, which finds Python and runs `python 
 
     python -m filmengine make <film> [--wav] [--play] [--ask-play]
     python -m filmengine check <film>
+    python -m filmengine where <film> [line]
     python -m filmengine new <name> [--open]
     python -m filmengine voices [british female | en-AU | all] [--refresh]
     python -m filmengine try <voice> [text...] [--style "whisper, echo"]
@@ -41,6 +42,7 @@ All `.bat` files call `filmengine\run.bat`, which finds Python and runs `python 
     python -m filmengine sounds
     python -m filmengine words
     python -m filmengine.check_syntax_file
+    python -m unittest discover tests
 
 `<film>` is a folder name under `films/`, a folder path, or a script path. Exit codes: 0 OK,
 1 a problem the user can fix (script, missing film, network), 2 an engine bug.
@@ -52,16 +54,28 @@ example doesn't behave as labelled. Run it after any change to the script format
 ## How it works
 
 1. `script.py` parses the script in two passes (cast lines first, so reserved words such as
-   `Title:` can still be character names) into events: `Line`, `Sound`, `StartChannel`, `Stop`,
-   `Pause`, `Scene`. All problems are collected and reported together with line numbers.
+   `Title:` can still be character names) into events: `Line`, `Sound`, `Walk`, `StartChannel`,
+   `Stop`, `Pause`, `Scene`. All problems are collected and reported together with line numbers.
+   `expand.py` runs first. It works out `[use:]`, `[set:]`, `[repeat]`, `[action:]` and `[do:]`, and returns a
+   flat list of `Source` lines that remember where they were written, for problem messages. `[do: ..., nowait]`
+   is wrapped in `SideStart` and `SideEnd`, which give it its own time cursor.
+   Stage lines such as `[place:]` and `[move:]` become `Cue` events.
 2. `render.py` resolves voices (`voices.py`) and sounds (`SoundFinder`), synthesises every line
    (`tts.py`, cached in `.cache/speech/` by voice, text, rate and pitch), then walks the events
    with a time cursor. Lines and sounds advance the cursor; `nowait` and `overlap` do not.
    Music, ambience and background are named channels that loop until stopped or the end.
+   A `Walk` expands into single steps from a numbered file set (`_walk`), seeded by line number.
+   `stage.py` holds the `World`: places, spots, doors, emitters, characters' paths and the listener, in flat
+   coordinates. Cues change it during layout. Once the film is laid out, `World.heard` gives the angle,
+   distance and wall (closed door) of each placed sound, 100 times a second, and `effects.place_sound`
+   applies them. A sound that keeps still goes through `effects.position`, so it is exactly what the same
+   angle and distance give when written by hand. `rehearse` runs the cues with no sound, for `check`,
+   `where` and F2 in the window.
 3. The mix is summed in float32 at 44.1 kHz stereo, music is ducked under speech, and the result
    is peak-normalised to about -1 dBFS and written by `audio.save`.
 
-Each render also writes `output/<title> - timeline.txt` and `lines.txt` (line ids). A file at
+Each render also writes `output/<title> - timeline.txt`, ending with a mix check from `mixcheck.py`
+(levels compared with the voices, the loudest peak, dead silence), and `lines.txt` (line ids). A file at
 `films/<film>/voice/L012.wav` replaces generated line L012, the convention from the earlier
 "bat film" project.
 

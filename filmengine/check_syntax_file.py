@@ -11,7 +11,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from . import render
+from . import audio, render
 from .errors import FilmError
 from .paths import ROOT
 from .script import CAST_LINE, parse_script
@@ -54,6 +54,9 @@ def main():
     text = (ROOT / "Syntax.txt").read_text(encoding="utf-8")
     failures = 0
     with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "house.txt").write_text("[place: Hallway]\n", encoding="utf-8")  # for the [use: house] example
+        for name in ("Foot_Wood_ShoesWalk01", "Foot_Wood_ShoesWalk02"):  # so this works without a sound library
+            audio.save(audio.silence(0.1), Path(tmp) / "sounds" / f"{name}.wav")
         for label, lines in blocks(text):
             problem = outcome(lines, Path(tmp))
             ok = (problem is None) if label in ("works", "quiet") else (problem is not None)

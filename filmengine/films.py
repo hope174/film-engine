@@ -4,7 +4,7 @@ import difflib
 from pathlib import Path
 
 from . import audio
-from .errors import FilmError
+from .errors import FilmError, ScriptErrors
 from .paths import FILMS_DIR, TEMPLATE
 
 
@@ -87,6 +87,41 @@ def check_film(script_path):
     script = parse_script(script_path)
     render.check(script)
     return script
+
+
+def describe_stage(script_path, line_number=None):
+    """Where everyone and everything is after a line of the script, in plain sentences."""
+    from . import render
+    from .script import parse_script
+
+    world, problems = render.rehearse(parse_script(script_path), line_number)
+    if problems:
+        raise ScriptErrors(problems)
+    return "\n".join(world.describe(world.time, sorted(world.playing.values())))
+
+
+def stage_names(text, script_path, line_number=None):
+    """What the window can offer in its lists: the names set up in a script that may still have
+    mistakes in it. Returns {"characters", "places", "spots", "doors", "emitters", "actions"}."""
+    from .expand import Expander
+    from .script import CAST_LINE, CUE, read_text
+
+    found = {k: [] for k in ("characters", "places", "spots", "doors", "emitters", "actions")}
+    lines = text.splitlines()
+    expander = Expander(script_path, read_text, lambda source, message: None)
+    kinds = {"place": "places", "spot": "spots", "door": "doors", "emitter": "emitters"}
+    for source in expander.run(lines):
+        line = source.text.strip()
+        if line.startswith("["):
+            match = CUE.match(line.strip("[]").strip())
+            if match and match.group(1).lower() in kinds:
+                found[kinds[match.group(1).lower()]].append(match.group(2).split(",")[0].strip())
+        elif CAST_LINE.match(line) and not line.startswith(("#", "//")):
+            found["characters"].append(CAST_LINE.match(line).group(1).strip())
+    found["actions"] = [(a.name, list(a.holes)) for a in expander.actions.values()]
+    for key in kinds.values():
+        found[key] = list({name.lower(): name for name in reversed(found[key])}.values())[::-1]
+    return found
 
 
 def voice_sample(voice, text="", style=""):

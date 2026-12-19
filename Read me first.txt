@@ -32,6 +32,8 @@ Try a voice windows have the same sliders.
 Control L adds a spoken line. Control B adds a sound or music.
 Control P adds a pause. Control T stops sounds. Control E marks a new scene.
 Control S saves the script.
+The Stage menu sets up rooms, doors and people who walk around, and the engine works out where
+everything is heard from. Control M moves someone. F2 tells you where everyone is at the line you are on.
 F7 checks the script for mistakes. If there is one, it tells you, and takes you to that line.
 F5 makes the film. When it is ready, it asks if you want to listen.
 F9 plays the finished film.

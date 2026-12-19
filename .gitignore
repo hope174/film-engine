@@ -13,3 +13,15 @@ films/
 # Made by "List voices"
 voice list.txt
 word list.txt
+
+# Music and sound libraries stay private, on this computer only.
+music/
+sounds/*
+!sounds/Put shared sounds here.txt
+
+# Any other audio, wherever it is.
+*.wav
+*.mp3
+*.ogg
+*.flac
+*.m4a

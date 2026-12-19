@@ -14,7 +14,7 @@ import subprocess
 
 import edge_tts
 
-from . import local_voices
+from . import local_voices, piper_voices
 from .audio import NO_WINDOW
 from .errors import FilmError
 from .paths import TTS_CACHE_DIR
@@ -36,6 +36,9 @@ def cache_path(voice, text, rate, pitch, feeling=None):
     if voice.startswith(local_voices.PREFIX):  # local voices have no speed or pitch setting
         return TTS_CACHE_DIR / f"{local_voices.cache_key(voice, text, feeling or 'neutral')}.wav"
     rate_s, pitch_s = speech_settings(rate, pitch)
+    if voice.startswith(piper_voices.PREFIX):  # Piper voices have a speed setting but no pitch
+        key = hashlib.sha1(f"{voice}|{rate_s}|{text}".encode("utf-8")).hexdigest()[:20]
+        return TTS_CACHE_DIR / f"{key}.wav"
     key = hashlib.sha1(f"{voice}|{rate_s}|{pitch_s}|{text}".encode("utf-8")).hexdigest()[:20]
     return TTS_CACHE_DIR / (f"{key}.wav" if voice.startswith(SAPI_PREFIX) else f"{key}.mp3")
 
@@ -112,17 +115,21 @@ def synthesize(requests, progress=lambda done, total: None, warn=lambda message:
     local = {paths[r]: (r[0], r[1], (r[4] if len(r) > 4 else None) or "neutral", paths[r])
              for r in new if r[1].startswith(local_voices.PREFIX)}
     todo = [(r[0], r[1], r[2], r[3], paths[r]) for r in new if not r[1].startswith(local_voices.PREFIX)]
+    piper = [(job[0], job[1], job[2], job[4]) for job in todo if job[1].startswith(piper_voices.PREFIX)]
+    todo = [job for job in todo if not job[1].startswith(piper_voices.PREFIX)]
     windows = [job for job in todo if job[1].startswith(SAPI_PREFIX)]
     online = [job for job in todo if not job[1].startswith(SAPI_PREFIX)]
     if windows:
         _speak_sapi(windows)
     done = [0]
-    total = len(online) + len(local)
+    total = len(online) + len(local) + len(piper)
 
     def tick():
         done[0] += 1
         progress(done[0], total)
 
+    if piper:
+        piper_voices.speak(piper, tick)
     if local:
         for text in local_voices.speak(list(local.values()), tick):
             warn(f'Please listen to this line, it may not have come out right: "{text}"')

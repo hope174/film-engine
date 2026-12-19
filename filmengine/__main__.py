@@ -2,9 +2,11 @@
 
     python -m filmengine make <film>        make the audio file for a film
     python -m filmengine check <film>       look for mistakes without making anything
+    python -m filmengine where <film> [line]  say where everyone is after a line of the script
     python -m filmengine new <name>         start a new film from the template
     python -m filmengine voices [words]     list voices, e.g. "british female"
     python -m filmengine try <voice> [text] [--style "whisper, echo"]
+    python -m filmengine voices-off         close the local voice software
     python -m filmengine sounds             list built-in and shared sounds
     python -m filmengine words              list every style, effect and option word
 """
@@ -56,6 +58,12 @@ def cmd_check(args):
     print(f'"{script.title}" looks good. {len(script.cast)} characters and {lines} spoken lines. No problems found.')
 
 
+def cmd_where(args):
+    from .films import describe_stage
+
+    print(describe_stage(find_script(args.film), args.line))
+
+
 def cmd_new(args):
     script = create_film(" ".join(args.name))
     folder_name = script.parent.name
@@ -66,9 +74,11 @@ def cmd_new(args):
 
 
 def cmd_voices(args):
-    from . import local_voices, voices
+    from . import local_voices, piper_voices, voices
 
     words = " ".join(args.words).lower()
+    if piper_voices.names():
+        print("Piper voices on this computer: " + ", ".join(f"Piper {n}" for n in piper_voices.names()) + "\n")
     if local_voices.names():
         print("Local voices on this computer: " + ", ".join(f"Local {n}" for n in local_voices.names()) + "\n")
     all_v = voices.all_voices(refresh=args.refresh)
@@ -101,6 +111,15 @@ def cmd_try(args):
     os.startfile(written)
 
 
+def cmd_voices_off(args):
+    from . import local_voices
+
+    if local_voices.stop():
+        print("The voice software is closed and its memory is free.")
+    else:
+        print("The voice software was not running.")
+
+
 def cmd_sounds(args):
     from . import audio, builtin_sounds
 
@@ -117,7 +136,7 @@ def cmd_sounds(args):
 def cmd_words(args):
     from . import builtin_sounds
     from .effects import EFFECTS
-    from .script import DISTANCE_WORDS, FLAGS, MOVEMENTS, POSITION_WORDS, SPEECH_STYLES, SYNONYMS
+    from .script import CUE_EXAMPLES, DISTANCE_WORDS, FLAGS, MOVEMENTS, POSITION_WORDS, SPEECH_STYLES, SYNONYMS
 
     groups = [
         ("Speaking styles (voices only)", SPEECH_STYLES),
@@ -131,6 +150,10 @@ def cmd_words(args):
         ("Settings with a number", ["fade in 2", "fade out 2", "delay 1.5", "skip 2", "length 3",
                                     "volume 50", "volume -6 db", "gain -6", "rate -10%", "pitch +5hz",
                                     "pan -50", "angle 120", "distance 3"]),
+        ("Walk settings (only in [walk: ...])", ["from angle 40", "from distance 2.5", "steps 6", "pace 0.55"]),
+        ("Stage lines (Syntax.txt shows how to write each one)", list(CUE_EXAMPLES.values())),
+        ("Script tools", ["[use: house]", "[set: name = value]", "[repeat 3]", "[action: name, word]",
+                          "[do: name, word = value, 3 times, nowait]", "[end]"]),
         ("Built-in sounds", builtin_sounds.BUILTIN),
     ]
     for title, words in groups:
@@ -161,6 +184,11 @@ def main(argv=None):
     p.add_argument("film", nargs="?")
     p.set_defaults(func=cmd_check)
 
+    p = sub.add_parser("where", help="say where everyone is after a line of the script")
+    p.add_argument("film")
+    p.add_argument("line", nargs="?", type=int, help="the line number; leave it out for the end of the film")
+    p.set_defaults(func=cmd_where)
+
     p = sub.add_parser("new", help="start a new film")
     p.add_argument("name", nargs="*")
     p.add_argument("--open", action="store_true", help="open the new script in Notepad")
@@ -170,6 +198,9 @@ def main(argv=None):
     p.add_argument("words", nargs="*")
     p.add_argument("--refresh", action="store_true", help="download the voice list again")
     p.set_defaults(func=cmd_voices)
+
+    p = sub.add_parser("voices-off", help="close the local voice software and free its memory")
+    p.set_defaults(func=cmd_voices_off)
 
     p = sub.add_parser("try", help="hear a voice")
     p.add_argument("voice")

@@ -28,16 +28,22 @@ with `& .\filmengine\run.bat`. In cmd, use `filmengine\run.bat`. From a POSIX sh
    `films/<film-name>/output/<Title>.ogg`. Films are always OGG: never add a `Format:` line.
 5. Verify: you can't listen to the film, so read `output/<Title> - timeline.txt`. It lists the
    time of every line and sound. Check the order and the gaps, and that the total length is
-   sensible. Don't commit films: `films/` is ignored on purpose, because the repository is
-   public and the films are private. They are kept on this computer and in OneDrive.
+   sensible. It ends with a Mix check that lists sounds much louder or quieter than the
+   voices, beds that may cover them, and dead silence. Fix what it lists unless it is on purpose.
+   Don't commit films: `films/` is ignored on purpose, because the repository is public and the films are private. They are kept on this computer and in OneDrive.
+
+When the film is finished and you are about to report back, run
+`filmengine\run.bat voices-off`. The local voice software stays loaded between makes so that
+fixes are quick, and this frees its memory. (It also closes itself after 5 quiet minutes.)
 
 ## Look things up rather than guessing
 
 - `filmengine\run.bat words` prints every style, effect, position and option word the parser
   accepts, plus the built-in sound names. Words outside this list are errors.
 - `filmengine\run.bat voices [british female | american male | en-AU | all]` lists voices.
-- Voices written `Local <name>` run on this computer and can act the feelings `tender`, `cold`,
-  `angry` and `furious`. Read `Local voices.txt`. `voices` lists the ones installed.
+- Voices written `Local <name>` run on this computer. They use regular Chatterbox, which acts the
+  feeling words `tender`, `cold`, `angry` and `furious` (Chatterbox Turbo ignores them).
+  Read `Local voices.txt`. `voices` lists the ones installed.
 - `filmengine\run.bat sounds` lists built-in sounds and the files in the shared `sounds/` folder.
 - **Never synthesize sounds for a film.** Sound effects and ambiences must be files from the
   shared `sounds/` folder. Never use a built-in sound, generate audio with code, or build new
@@ -48,7 +54,7 @@ with `& .\filmengine\run.bat`. In cmd, use `filmengine\run.bat`. From a POSIX sh
 - Don't open `Film Maker.bat` or `filmengine.app`. That is the window for people, and it takes
   keyboard focus from the user. Use the commands above instead.
 
-If `films/Voices.md` exists, read it before casting. It lists the voices the user has chosen for
+If `films/film notes/Voices.md` exists, read it before casting. It lists the voices the user has chosen for
 their regular characters; use those cast lines exactly, and update the file if a voice changes.
 
 These English voices are known to exist and sound distinct. Use the short name in the cast:
@@ -78,6 +84,12 @@ These English voices are known to exist and sound distinct. Use the short name i
   line. Leave it out when the story should wait for the sound, such as a knock before someone answers.
 - Keep each character in one position (`left`, `behind`, and so on) for a whole scene, so the
   listener can tell where everyone is.
+- For footsteps, use `[walk: <step set>, from angle .., from distance .., angle .., distance .., steps N]`
+  rather than one sound line per step. See the WALKING section of `Syntax.txt`.
+- For scenes with people moving about, prefer the stage: `[place:]`, `[spot:]`, `[put:]`, `[move:]`,
+  `[door:]`, `[emitter:]` and `at`. Then lines need no angle or distance. See `Syntax.txt`, from PLACES AND
+  SPOTS on. `filmengine\run.bat where <film-name> <line>` says where everyone is after that line. Use
+  `[action:]` and `[do: ..., 6 times]` for anything that happens an exact number of times.
 - Use `[pause 1]` to `[pause 3]` between scenes, and end with `[stop all, fade out 4]`.
 - Spoken text is read literally. Write numbers, abbreviations and symbols the way they should be
   said, such as "Doctor Hale" rather than "Dr. Hale". Never put styles after the colon.

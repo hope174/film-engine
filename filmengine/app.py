@@ -331,6 +331,232 @@ class StopDialog(FormDialog):
         return f"[stop {what}" + (f", fade out {fade}" if fade else "") + "]"
 
 
+# ------------------------------------------------------------------ the stage
+
+class CueDialog(FormDialog):
+    """A dialog that makes one stage line from its fields. complain() keeps it open and
+    moves to the field that needs something."""
+
+    def __init__(self, parent, title):
+        super().__init__(parent, title)
+        self.Bind(wx.EVT_BUTTON, self.on_ok, id=wx.ID_OK)
+
+    def names(self, label, choices, value=""):
+        """A box to type in that also offers the names already in the script."""
+        return self.field(label, wx.ComboBox(self, value=value or (choices[0] if choices else ""), choices=choices))
+
+    def direction(self, distance="1"):
+        self.angle = self.field("&Angle. 0 is straight ahead, 90 is your right ear, minus 90 is your left ear, "
+                                "180 is behind:", wx.SpinCtrl(self, min=-180, max=180, initial=0))
+        self.distance = self.field("&Distance. 0.8 is beside you, 1.3 is across the room, 2.5 is another room, "
+                                   "3.5 is across a big house:", wx.TextCtrl(self, value=distance))
+
+    def direction_words(self):
+        return f"angle {self.angle.GetValue()}, distance {self.distance.GetValue().strip()}"
+
+    def complain(self, control, words):
+        wx.MessageBox(words, self.GetTitle(), parent=self)
+        control.SetFocus()
+        return False
+
+    def number_ok(self, control, empty_ok=False):
+        value = control.GetValue().strip()
+        if not value and empty_ok:
+            return True
+        try:
+            if 0 <= float(value) < 1000:
+                return True
+        except ValueError:
+            pass
+        return self.complain(control, "Type a number in digits, such as 1.5.")
+
+    def name_ok(self, control, what):
+        value = control.GetValue().strip()
+        if not value:
+            return self.complain(control, f"Type or choose {what} first.")
+        if re.search(r"[\[\]{}=:(),]|\band\b", value, re.IGNORECASE):
+            return self.complain(control, f'"{value}" can\'t be used here. Leave out the word "and", commas and symbols.')
+        return True
+
+    def good(self):
+        return True
+
+    def on_ok(self, event):
+        if self.good():
+            event.Skip()
+
+
+class PlaceDialog(CueDialog):
+    def __init__(self, parent, names):
+        super().__init__(parent, "Go to a place")
+        self.name = self.names("&Place to go to. Choose one, or type a new name:", names["places"])
+        self.near = self.field("If it is new, which place is it &near? Leave empty if it is somewhere else entirely:",
+                               wx.ComboBox(self, choices=names["places"]))
+        self.direction("2.5")
+        self.floor = self.field("&Footsteps on its floor, the start of a set of step files, or leave empty:",
+                                wx.TextCtrl(self))
+        self.finish()
+        self.name.SetFocus()
+
+    def good(self):
+        return (self.name_ok(self.name, "a place")
+                and (not self.near.GetValue().strip() or self.number_ok(self.distance)))
+
+    def line(self):
+        near, floor = self.near.GetValue().strip(), self.floor.GetValue().strip()
+        return "[" + join_options(f"place: {self.name.GetValue().strip()}",
+                                  f"from {near}, {self.direction_words()}" if near else "",
+                                  f"floor {floor}" if floor else "") + "]"
+
+
+class SpotDialog(CueDialog):
+    def __init__(self, parent, names):
+        super().__init__(parent, "Add a spot")
+        self.name = self.names("&Name of the spot, such as sink or window:", [])
+        self.direction()
+        self.finish()
+        self.name.SetFocus()
+
+    def good(self):
+        return self.name_ok(self.name, "a name") and self.number_ok(self.distance)
+
+    def line(self):
+        return f"[spot: {self.name.GetValue().strip()}, {self.direction_words()}]"
+
+
+class DoorDialog(CueDialog):
+    def __init__(self, parent, names):
+        super().__init__(parent, "Add a door")
+        self.name = self.names("&Name of the door, such as front door:", [])
+        self.to = self.names("&Where it leads. Choose a place, or type a new one such as porch:", names["places"])
+        self.direction("3")
+        self.opens = self.field("Sound when it o&pens, or leave empty:", wx.TextCtrl(self))
+        self.closes = self.field("Sound when it &closes, or leave empty:", wx.TextCtrl(self))
+        self.is_open = wx.CheckBox(self, label="It is open at the &start")
+        self.sizer.Add(self.is_open, 0, wx.ALL, 8)
+        self.finish()
+        self.name.SetFocus()
+
+    def good(self):
+        return (self.name_ok(self.name, "a name") and self.name_ok(self.to, "where it leads")
+                and self.number_ok(self.distance))
+
+    def line(self):
+        opens, closes = self.opens.GetValue().strip(), self.closes.GetValue().strip()
+        return "[" + join_options(f"door: {self.name.GetValue().strip()}", f"to {self.to.GetValue().strip()}",
+                                  self.direction_words(), f"opens {opens}" if opens else "",
+                                  f"closes {closes}" if closes else "", "open" if self.is_open.GetValue() else "") + "]"
+
+
+class EmitterDialog(CueDialog):
+    def __init__(self, parent, names):
+        super().__init__(parent, "Add an emitter, something that keeps making a sound")
+        self.name = self.names("&Name, such as fridge or pot boiling:", [])
+        self.sound = self.names("&Sound it makes, the sound file's name:", [])
+        self.at = self.names("Where it &is. Choose a spot or person, or leave empty for a sound all around:",
+                             [""] + names["spots"] + names["characters"] + names["doors"])
+        self.volume = self.field("Vol&ume, in percent. 100 is normal:", wx.SpinCtrl(self, min=1, max=300, initial=100))
+        self.always = wx.CheckBox(self, label="It is &always on, so it starts by itself with its place")
+        self.sizer.Add(self.always, 0, wx.ALL, 8)
+        self.finish()
+        self.name.SetFocus()
+
+    def good(self):
+        if not self.sound.GetValue().strip():
+            return self.name_ok(self.name, "a name") and self.complain(self.sound, "Type the sound's name first.")
+        return self.name_ok(self.name, "a name")
+
+    def line(self):
+        at, volume = self.at.GetValue().strip(), self.volume.GetValue()
+        return "[" + join_options(f"emitter: {self.name.GetValue().strip()}", f"sound {self.sound.GetValue().strip()}",
+                                  f"at {at}" if at else "", f"volume {volume}" if volume != 100 else "",
+                                  "always on" if self.always.GetValue() else "") + "]"
+
+
+class MoveDialog(CueDialog):
+    HOW = [("Walk there, with footsteps", "move"), ("Walk there while the film carries on", "move on"),
+           ("Be there already, with no footsteps", "put")]
+
+    def __init__(self, parent, names):
+        super().__init__(parent, "Move someone")
+        self.who = self.names("&Who:", names["characters"])
+        self.to = self.names("W&here to. Choose a spot, door, place or person:",
+                             names["spots"] + names["doors"] + names["places"] + names["characters"])
+        self.how = self.field("H&ow:", wx.Choice(self, choices=[h[0] for h in self.HOW]))
+        self.how.SetSelection(0)
+        self.finish()
+        self.who.SetFocus()
+
+    def good(self):
+        return self.name_ok(self.who, "who moves") and self.name_ok(self.to, "where they go")
+
+    def line(self):
+        how = self.HOW[self.how.GetSelection()][1]
+        who, to = self.who.GetValue().strip(), self.to.GetValue().strip()
+        return f"[put: {who} at {to}]" if how == "put" else f"[move: {who} to {to}{', nowait' if how == 'move on' else ''}]"
+
+
+class SwitchDialog(CueDialog):
+    """Start or stop an emitter, or open or close a door."""
+
+    def __init__(self, parent, names):
+        super().__init__(parent, "Start, stop, open or close something")
+        self.what = [(f"{verb.title()} {name}", f"[{verb}: {name}]")
+                     for verb, key in (("start", "emitters"), ("stop", "emitters"), ("open", "doors"), ("close", "doors"))
+                     for name in names[key]]
+        self.choice = self.field("&What happens:", wx.ListBox(self, choices=[w[0] for w in self.what], size=(-1, 200)), 1)
+        self.choice.SetSelection(0)
+        self.finish()
+        self.choice.SetFocus()
+
+    def line(self):
+        return self.what[self.choice.GetSelection()][1]
+
+
+class ListenerDialog(CueDialog):
+    def __init__(self, parent, names):
+        super().__init__(parent, "Choose where we listen from")
+        self.what = ([("The middle of the place", "[listener: middle]")]
+                     + [(f"Follow {n} everywhere", f"[follow: {n}]") for n in names["characters"]]
+                     + [(f"From {n}", f"[listener: at {n}]") for n in names["spots"] + names["doors"]])
+        self.choice = self.field("&Listen:", wx.ListBox(self, choices=[w[0] for w in self.what], size=(-1, 200)), 1)
+        self.choice.SetSelection(0)
+        self.finish()
+        self.choice.SetFocus()
+
+    def line(self):
+        return self.what[self.choice.GetSelection()][1]
+
+
+class DoDialog(CueDialog):
+    def __init__(self, parent, names):
+        super().__init__(parent, "Do an action")
+        self.actions = names["actions"]
+        labels = [name + (f", needs: {', '.join(holes)}" if holes else "") for name, holes in self.actions]
+        self.choice = self.field("&Action:", wx.ListBox(self, choices=labels, size=(-1, 160)), 1)
+        self.choice.SetSelection(0)
+        self.fill = self.field("&Words to fill in, if it needs any, such as  what = plate, where = table:",
+                               wx.TextCtrl(self))
+        self.times = self.field("How many &times:", wx.SpinCtrl(self, min=1, max=200, initial=1))
+        self.nowait = wx.CheckBox(self, label="Let the film &carry on while it happens")
+        self.sizer.Add(self.nowait, 0, wx.ALL, 8)
+        self.finish()
+        self.choice.SetFocus()
+
+    def good(self):
+        name, holes = self.actions[self.choice.GetSelection()]
+        given = {p.partition("=")[0].strip().lower() for p in self.fill.GetValue().split(",") if "=" in p}
+        missing = [h for h in holes if h not in given]
+        if missing:
+            return self.complain(self.fill, f"{name} also needs: " + ", ".join(f"{m} = something" for m in missing))
+        return True
+
+    def line(self):
+        times = self.times.GetValue()
+        return "[" + join_options(f"do: {self.actions[self.choice.GetSelection()][0]}", self.fill.GetValue(),
+                                  f"{times} times" if times > 1 else "", "nowait" if self.nowait.GetValue() else "") + "]"
+
+
 # ------------------------------------------------------------------ main window
 
 class FilmMaker(wx.Frame):
@@ -426,6 +652,27 @@ class FilmMaker(wx.Frame):
             ("&Pause...\tCtrl+P", "Add a few seconds where nothing new happens", self.on_insert_pause),
             ("S&top sounds...\tCtrl+T", "Stop music or background sounds", self.on_insert_stop),
             ("Sc&ene...\tCtrl+E", "Mark the start of a scene", self.on_insert_scene),
+        ])
+        menu("Sta&ge", [
+            ("&Where is everyone?\tF2", "Hear where everyone and everything is at the line you are on", self.on_where),
+            None,
+            ("&Move someone...\tCtrl+M", "Walk or put a character somewhere",
+             lambda e: self.insert_cue(MoveDialog, "characters", "Add a character first with Control K.")),
+            ("Go to a &place...\tCtrl+Shift+P", "Start or enter a room", lambda e: self.insert_cue(PlaceDialog)),
+            ("&Listen from...\tCtrl+Shift+L", "Follow a character, or listen from a spot",
+             lambda e: self.insert_cue(ListenerDialog)),
+            ("S&tart, stop, open or close...\tCtrl+Shift+T", "Emitters and doors",
+             lambda e: self.insert_cue(SwitchDialog, ("emitters", "doors"),
+                                       "There are no doors or emitters yet. Add one from the Stage menu first.")),
+            ("&Do an action...\tCtrl+D", "Run an action that is set up in the script or a shared file",
+             lambda e: self.insert_cue(DoDialog, "actions", "There are no actions above this line yet. Add a new "
+                                       "action from the Stage menu first.")),
+            None,
+            ("Add a &spot...", "Name somewhere in a place, such as the sink", lambda e: self.insert_cue(SpotDialog)),
+            ("Add a doo&r...", "Join two places with a door", lambda e: self.insert_cue(DoorDialog)),
+            ("Add an &emitter...", "Something that keeps making a sound, such as a fridge",
+             lambda e: self.insert_cue(EmitterDialog)),
+            ("Add a &new action...", "Name some lines so you can use them again", self.on_new_action),
         ])
         menu("&Tools", [
             ("Try a &voice...\tCtrl+Shift+V", "Hear any voice say anything", self.on_try_voice),
@@ -873,6 +1120,58 @@ class FilmMaker(wx.Frame):
             if d.ShowModal() == wx.ID_OK and d.GetValue().strip():
                 self.insert_line(f"Scene: {d.GetValue().strip()}")
 
+    # ---------- the stage
+
+    def stage_names(self):
+        """The names set up above the cursor, including the cursor's own line."""
+        line, _ = self.current_line()
+        everything = self.editor.GetValue().split("\n")
+        names = films.stage_names("\n".join(everything[:line + 1]), self.script_path)
+        # The cast can be anywhere in the script.
+        names["characters"] = self.cast_names() + [n for n in names["characters"] if n not in self.cast_names()]
+        return names
+
+    def insert_cue(self, dialog_class, needs=(), message=""):
+        if not self.need_film():
+            return
+        names = self.stage_names()
+        needs = (needs,) if isinstance(needs, str) else needs
+        if needs and not any(names[n] for n in needs):
+            self.tell(message)
+            return
+        with dialog_class(self, names) as dialog:
+            if dialog.ShowModal() == wx.ID_OK:
+                self.insert_line(dialog.line())
+
+    def on_new_action(self, event):
+        if not self.need_film():
+            return
+        with wx.TextEntryDialog(self, "What is the action called? For example: crack egg", "New action") as d:
+            if d.ShowModal() != wx.ID_OK or not d.GetValue().strip(" ,"):
+                return
+            name = d.GetValue().strip(" ,")
+        self.insert_line(f"[action: {name}]\n[end]")
+        line, _ = self.current_line()
+        self.editor.SetInsertionPoint(self.editor.XYToPosition(0, line - 1)
+                                      + self.editor.GetLineLength(line - 1))
+        self.say(f"Added the action {name}. Press Enter and write what happens, before the line that says end.")
+
+    def on_where(self, event):
+        if self.busy or not self.need_film():
+            return
+        line, _ = self.current_line()
+        # A copy is read, so nothing has to be saved first. It sits beside the script to find shared files.
+        copy = self.script_path.with_name(".where.tmp")
+        try:
+            copy.write_text(self.editor.GetValue(), encoding="utf-8")
+            text = films.describe_stage(copy, line + 1)
+        except ScriptErrors as e:
+            self.show_problems(e, "Fix these first")
+            return
+        finally:
+            copy.unlink(missing_ok=True)
+        self.report(f"Where everyone is at line {line + 1}", text)
+
     # ---------- tools
 
     def try_voice(self, voice, text, style):
@@ -928,6 +1227,12 @@ class FilmMaker(wx.Frame):
             "Control F: find. F3: find next.",
             "Control G: go to a line number.",
             "Control Shift V: try a voice.",
+            "F2: hear where everyone is at the line you are on.",
+            "Control M: move someone.",
+            "Control Shift P: go to a place.",
+            "Control Shift L: choose where we listen from.",
+            "Control Shift T: start, stop, open or close something.",
+            "Control D: do an action.",
             "F1: syntax examples.",
             "",
             "New lines are added below the line the cursor is on.",

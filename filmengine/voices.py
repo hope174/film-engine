@@ -7,7 +7,7 @@ import subprocess
 
 import edge_tts
 
-from . import local_voices
+from . import local_voices, piper_voices
 from .audio import NO_WINDOW
 from .errors import FilmError
 from .paths import CACHE_DIR
@@ -16,8 +16,20 @@ VOICE_CACHE = CACHE_DIR / "voices.json"
 FULL_NAME = re.compile(r"^[a-z]{2,3}-[A-Za-z0-9]+(-[A-Za-z0-9]+)*Neural$", re.IGNORECASE)
 PREFERRED_LOCALES = ["en-US", "en-GB", "en-AU", "en-CA", "en-IE", "en-NZ", "en-IN", "en-ZA"]
 
+# Microsoft took these off its list in late 2026, but they still speak, and scripts use them.
+UNLISTED = [{"name": f"en-GB-{name}Neural", "gender": gender, "locale": "en-GB",
+             "language": f"{name} - English (United Kingdom)"}
+            for name, gender in (("Ryan", "Male"), ("Sonia", "Female"), ("Thomas", "Male"),
+                                 ("Libby", "Female"), ("Maisie", "Female"))]
+
 
 def all_voices(refresh=False):
+    voices = _listed_voices(refresh)
+    known = {v["name"] for v in voices}
+    return voices + [v for v in UNLISTED if v["name"] not in known]
+
+
+def _listed_voices(refresh):
     if VOICE_CACHE.exists() and not refresh:
         try:
             return json.loads(VOICE_CACHE.read_text(encoding="utf-8"))
@@ -39,7 +51,7 @@ def all_voices(refresh=False):
 
 def short_name(full):
     """en-GB-RyanNeural -> Ryan ; en-US-AndrewMultilingualNeural -> AndrewMultilingual"""
-    for prefix in (SAPI_PREFIX, local_voices.PREFIX):
+    for prefix in (SAPI_PREFIX, local_voices.PREFIX, piper_voices.PREFIX):
         if full.startswith(prefix):
             return full[len(prefix):]
     return full.split("-")[-1].removesuffix("Neural")
@@ -79,6 +91,8 @@ def resolve(voice):
     wanted = voice.strip()
     if wanted.lower().startswith(("local ", local_voices.PREFIX)):
         return local_voices.resolve(wanted[6:])
+    if wanted.lower().startswith(("piper ", piper_voices.PREFIX)):
+        return piper_voices.resolve(wanted[6:])
     if wanted.lower().startswith(("sapi", "microsoft ", "windows ")):
         found = _find_sapi(wanted.lower().removeprefix("windows "))
         if found:

@@ -126,3 +126,58 @@ def loop_to(audio, total_samples):
         return np.zeros((max(total_samples, 0), 2), dtype=np.float32)
     repeats = int(np.ceil(total_samples / len(audio)))
     return np.tile(audio, (repeats, 1))[:total_samples]
+
+
+STEADY_RANGE = 10.0  # dB between the quiet and loud moments of a steady sound
+EDGE_DROP = 5.0      # dB under its usual level where a steady sound counts as dying away
+
+
+def steady_part(audio):
+    """The part of a steady sound (sizzling, boiling, rain) without its quiet or silent ends.
+
+    Returns None for a sound with a rhythm or gaps of its own, such as snoring or a clock."""
+    block = SAMPLE_RATE // 10
+    count = len(audio) // block
+    if count < 15:
+        return None
+    power = (audio[:count * block].astype(np.float64) ** 2).reshape(count, -1).mean(axis=1) + 1e-12
+    level = 10 * np.log10(power)
+    smooth = 10 * np.log10(np.array([power[max(0, i - 2):i + 3].mean() for i in range(count)]))
+    good = np.minimum(smooth, level + EDGE_DROP) >= np.median(level[level > -80] if (level > -80).any() else level) - EDGE_DROP
+    # Only the ends are cut, never a quiet moment in the middle: that shows up as unsteady.
+    best, start = (0, 0), None
+    for i, ok in enumerate(list(good) + [False]):
+        if ok and start is None:
+            start = i
+        elif not ok and start is not None:
+            if i - start > best[1] - best[0]:
+                best = (start, i)
+            start = None
+    first, last = best
+    if last - first < max(15, count * 0.5):
+        return None
+    low, high = np.percentile(level[first:last], [10, 90])
+    if high - low > STEADY_RANGE:
+        return None
+    return audio[first * block:last * block]
+
+
+def seamless_loop(audio, total_samples):
+    """Repeat a steady sound with no gap: each repeat fades in while the last one fades out."""
+    part = steady_part(audio) if total_samples > len(audio) else None
+    if part is None:
+        return loop_to(audio, total_samples)
+    cross = min(int(0.6 * SAMPLE_RATE), len(part) // 4)
+    ramp = np.sin(np.linspace(0.0, np.pi / 2, cross, dtype=np.float32))[:, None]
+    rng = np.random.default_rng(len(part))
+    out = np.zeros((total_samples + len(part), 2), dtype=np.float32)
+    at = 0
+    while at < total_samples:
+        # Later repeats start at slightly different places, so a short sound has no regular beat.
+        piece = part[int(rng.uniform(0, 0.25) * len(part)) if at else 0:].copy()
+        if at:
+            piece[:cross] *= ramp
+        piece[-cross:] *= ramp[::-1]
+        out[at:at + len(piece)] += piece
+        at += len(piece) - cross
+    return out[:total_samples]

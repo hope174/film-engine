@@ -1,7 +1,29 @@
 LOCAL VOICES
 
 Local voices are made on this computer by a free voice model called Chatterbox.
-Your script is not sent to any website, and they can act feelings.
+Your script is not sent to any website.
+
+Regular Chatterbox is used, which can act the feeling words below. There is also
+a faster version, Chatterbox Turbo, which takes no notice of them. To use Turbo,
+change MODEL = "regular" to MODEL = "turbo" near the top of
+filmengine/local_voices.py. Each version keeps its own saved lines.
+
+Regular Chatterbox turns each line into sound in its usual 10 passes
+(SOUND_PASSES in filmengine/local_worker.py). Fewer passes are quicker but can
+sound robotic. Lines that were already saved stay as they are.
+
+
+PIPER VOICES
+
+Piper voices also run on this computer. They are computer voices and very fast.
+In the cast, write Piper and then the voice's name:
+    Describer = Piper norman
+Volume, speed, effects and positions work. Pitch and feelings do nothing.
+To set them up on a new computer, in PowerShell:
+    py -3.12 -m venv "$env:LOCALAPPDATA\FilmVoices\piper-env"
+    & "$env:LOCALAPPDATA\FilmVoices\piper-env\Scripts\python.exe" -m pip install piper-tts
+Then, in a folder called piper-voices inside FilmVoices, download a voice with
+    ..\piper-env\Scripts\python.exe -m piper.download_voices en_US-norman-medium
 
 
 USING THEM
@@ -20,10 +42,30 @@ local voice. Effects, positions and volume work as usual.
 
 To see the local voices on this computer, run List voices.
 
-Each line is checked with speech recognition and made again if words are wrong.
+Each line is checked with speech recognition and made again if words are wrong
+or unclear. It makes up to eight tries and keeps the best one.
+The short hiss the voice software often puts before a line is cut off.
+A file called voice-habits.json in the FilmVoices folder can ask for more care
+with certain voices, such as turning down takes with the wrong accent. The top
+of filmengine/local_worker.py explains what can go in it.
+The speech recognition runs on the graphics card, which is much faster than the
+processor. If that fails, it moves to the processor by itself.
+Why each try was kept or made again is written in take-log.txt, in the
+FilmVoices folder in your local app data folder.
+These checks apply to newly made lines. Lines already saved are not changed.
 If one still seems wrong, the film maker asks you to listen to it.
 Making a film for the first time with local voices takes much longer than usual.
 Lines that have not changed are saved for next time.
+
+
+KEEPING THEM LOADED
+
+Loading the voice software is slow, so after making new lines it stays loaded
+for the next time. While it is loaded it uses a few gigabytes of memory on the
+graphics card, and some ordinary memory.
+It closes by itself after 5 minutes with no new lines to speak.
+To close it right away, run Stop voices.bat. You never need to start it
+yourself: the next film that needs it starts it.
 
 
 ADDING A VOICE

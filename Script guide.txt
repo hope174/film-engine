@@ -84,6 +84,7 @@ echo, big echo, reverb, room, hall, church, cave
 telephone, radio, megaphone, voice chat, teamtalk, announcer, phone speaker, laptop speaker
 robot, ghost, monster, underwater, muffled, far, dream, thought
 distorted, wobble, dry
+through a window, under a blanket, turned away, television, car radio
 near whisper makes a voice breathy and hushed without slowing it or changing its pitch.
 
 behind the door is the same as muffled. on the phone is the same as telephone.
@@ -102,6 +103,7 @@ Sounds and voices can come from around the listener. This works best with headph
 
 Sounds can move while they play:
     move left to right, move right to left, coming closer, going away
+    from the left, from the right     start at that side and finish in the middle
 
 
 SOUNDS
@@ -119,6 +121,85 @@ Other things you can add to a sound:
     length 3       only play 3 seconds of it
     fade in 1, fade out 2
     reverse        play it backwards
+
+
+
+WALKING
+
+A walk lays out a whole set of footsteps with one line, from one place to another:
+    [walk: Foot_Wood_ShoesWalk, from angle 40, from distance 2.5, angle 12, distance 0.8, steps 7]
+
+The name is the start of a set of single-step sound files that end in a number.
+Foot_Wood_ShoesWalk uses Foot_Wood_ShoesWalk01 up to Foot_Wood_ShoesWalk25.
+The steps are mixed up so the same file never plays twice in a row.
+    from angle, from distance   where the walk starts. Leave them out to walk in one place.
+    angle, distance             where the walk ends.
+    steps 7                     how many footsteps. 6 if you leave it out.
+    pace 0.6                    seconds between footsteps. 0.55 if you leave it out.
+Timing and loudness change a little from step to step, and the last steps slow down,
+as someone does when they arrive. The same line always gives the same steps.
+Volume, effects such as muffled, delay and nowait work as they do on a sound.
+
+
+THE STAGE
+
+You can tell the engine what a room is like, and let it work out where everything is heard from.
+None of this is needed. Scripts without it work just as they always have, and you can mix the two:
+an angle or distance on a line always wins over where the stage says someone is.
+
+    [place: Kitchen, floor Foot_Wood_ShoesWalk]
+    [spot: sink, angle -30, distance 0.9]
+    [door: front door, to porch, angle 35, distance 3.2, opens door-open, closes door-close]
+    [emitter: fridge, sound fridge-hum, angle -50, distance 1.4, volume 10, always on]
+
+place says where we are. Its floor is the footsteps people make there.
+A new place is somewhere else entirely, and can't be heard, unless you say what it is near:
+    [place: Office, from Kitchen, angle 60, distance 2.5]
+A door also joins its two places. Going to another place fades the old one out and the new one in.
+
+put and move place people. Their voices then come from where they are, with no angle or distance:
+    [put: Mara at sink]
+    [move: Mara to front door]
+A walk that passes through a door changes which room the person is in, but doesn't open the door.
+Moving to a person stops just beside them. Add with and a set of footsteps to change the steps
+for one walk, or use [feet: Mara, Foot_Wood_BareWalk] for the rest of the film.
+You can also add steps, pace, volume, delay and nowait.
+
+A closed door muffles whatever is in the other place, and opening it makes it clear:
+    [open: front door]
+    [close: front door, nowait]
+Options on the door line, such as length 1.2 and fade out 0.2, are used each time it moves.
+
+at makes a sound come from a spot, a door or a person, and follow them if they walk:
+    [sound: cough, at Mara]
+
+An emitter goes on with no gaps until you stop it, even after we leave the room. One with no spot
+fills its place. One written before any place fills the whole film, such as a quiet room tone.
+
+follow keeps someone in the middle while everything else moves around them:
+    [follow: Mara]
+    [listener: middle]     goes back to the middle of the place
+
+To hear a description of where everyone is at any line, press F2 in Film Maker.
+
+
+DOING THINGS AGAIN
+
+    [repeat 3]             does the lines down to [end] three times
+    [action: crack egg]    gives the lines down to [end] a name
+    [do: crack egg, 6 times]
+An action told nowait runs by itself while the film carries on, so six eggs can be cracked
+under a conversation.
+    [set: far away = distance 3.5]     then write {far away} in brackets
+
+Things every film needs, such as your house, can go in one file, such as house.txt in the films
+folder. Start each script with [use: house].
+
+
+THINGS TO AVOID
+
+    [avoid: door-slam, use door-close instead]
+After this, the check tells you if door-slam is used anywhere. It works for styles too, such as echo.
 
 
 MUSIC AND BACKGROUND SOUNDS
@@ -173,6 +254,19 @@ footsteps, heartbeat, clock, beep, phone, chime, click.
 calm is soft, warm music for gentle or loving scenes. drone is dark music for tense ones.
 A file with the same name as a built-in sound is used instead of the built-in one.
 
+
+THE MIX CHECK
+
+At the end of every timeline is a mix check. It compares everything with the voices and lists:
+    one-off sounds much louder than the voices, or so quiet they may not be heard;
+    ambience, background or music loud enough to cover the voices;
+    scenes where the voices are quieter or louder than in the rest of the film;
+    a sound so loud that the whole film had to be turned down for it;
+    someone suddenly heard from somewhere else, when they never walked there;
+    a song cut off before its end;
+    stretches of complete silence.
+"Nothing to worry about" means it found none of these. The check can't judge taste, so a sound
+it mentions may still be right on purpose, such as a slammed door.
 
 USING YOUR OWN RECORDINGS
 

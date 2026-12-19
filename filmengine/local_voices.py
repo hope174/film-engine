@@ -9,11 +9,12 @@ import hashlib
 import json
 import os
 import subprocess
+import time
+from multiprocessing.connection import Client
 from pathlib import Path
 
 from .audio import NO_WINDOW
 from .errors import FilmError
-from .paths import TTS_CACHE_DIR
 
 PREFIX = "local:"
 HOME = Path(os.environ.get("FILM_VOICES_DIR")
@@ -21,7 +22,13 @@ HOME = Path(os.environ.get("FILM_VOICES_DIR")
 SAMPLES = HOME / "voices"
 PYTHON = HOME / "env" / "Scripts" / "python.exe"
 WORKER = Path(__file__).with_name("local_worker.py")
+SERVER_FILE = HOME / "server.json"  # how to reach the voice software while it is running
+VERSION_FILE = HOME / "server-version.txt"
+LOG_FILE = HOME / "server-log.txt"
 WEAK = 0.75  # below this, tell the user to listen to the line
+# Which Chatterbox speaks: "turbo" (faster, but takes no notice of the feeling settings)
+# or "regular". Each keeps its own saved lines, so switching back brings the old ones back.
+MODEL = "regular"
 
 
 FEELING_ENDINGS = ("-neutral", "-tender", "-cold", "-angry", "-furious")
@@ -64,31 +71,90 @@ def cache_key(voice, text, feeling):
     """Changes if the words, the feeling or the voice's sample recording change."""
     sample = hashlib.sha1(sample_path(voice, feeling).read_bytes()).hexdigest()[:12]
     own = "|own recording" if has_own_recording(voice, feeling) else ""
-    return hashlib.sha1(f"{voice}|{sample}|{feeling}|{text}{own}".encode("utf-8")).hexdigest()[:20]
+    model = "|turbo" if MODEL == "turbo" else ""
+    return hashlib.sha1(f"{voice}|{sample}|{feeling}|{text}{own}{model}".encode("utf-8")).hexdigest()[:20]
+
+
+def _version():
+    """So that a voice program left running with old code is not used."""
+    return hashlib.sha1(WORKER.read_bytes() + MODEL.encode()).hexdigest()
+
+
+def _connect():
+    """A connection to the running voice software, or None if it is not running."""
+    try:
+        state = json.loads(SERVER_FILE.read_text(encoding="utf-8"))
+        return Client(("127.0.0.1", state["port"]), authkey=state["key"].encode())
+    except Exception:  # not running, or the file was left behind by one that was ended
+        return None
+
+
+def stop():
+    """Close the voice software if it is running. True if it was."""
+    connection = _connect()
+    if connection is None:
+        SERVER_FILE.unlink(missing_ok=True)
+        return False
+    with connection:
+        try:
+            connection.send_bytes(json.dumps({"stop": True}).encode())
+            connection.recv_bytes()
+        except (EOFError, OSError):
+            pass
+    return True
+
+
+def _failure(details=None):
+    if details is None:
+        details = LOG_FILE.read_text(encoding="utf-8", errors="replace").strip()[-800:] if LOG_FILE.is_file() else ""
+    return FilmError(f"The local voices stopped working.\n(Details: {details})")
+
+
+def _running_voices():
+    """A connection to the voice software, starting it first if needed."""
+    connection = _connect()
+    if connection is not None:
+        if VERSION_FILE.is_file() and VERSION_FILE.read_text() == _version():
+            return connection
+        connection.close()
+        stop()
+    SERVER_FILE.unlink(missing_ok=True)
+    VERSION_FILE.write_text(_version())
+    with open(LOG_FILE, "w", encoding="utf-8") as log:
+        process = subprocess.Popen([str(PYTHON), str(WORKER), str(SERVER_FILE), MODEL], stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.DEVNULL, stderr=log, cwd=str(HOME),
+                                   creationflags=NO_WINDOW | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
+    while process.poll() is None:
+        connection = _connect()
+        if connection is not None:
+            return connection
+        time.sleep(0.5)
+    raise _failure()
 
 
 def speak(jobs, progress):
     """jobs: list of (text, voice, feeling, path). Returns the lines that came out badly."""
-    job_file = TTS_CACHE_DIR / "local-jobs.json"
-    log_file = TTS_CACHE_DIR / "local-errors.txt"
-    job_file.write_text(json.dumps([
-        {"id": path.stem, "text": text, "sample": str(sample_path(voice, feeling)),
-         "feeling": feeling, "own_recording": has_own_recording(voice, feeling), "path": str(path)}
-        for text, voice, feeling, path in jobs]), encoding="utf-8")
+    request = json.dumps({"jobs": [
+        {"id": path.stem, "text": text, "sample": str(sample_path(voice, feeling).resolve()),
+         "feeling": feeling, "own_recording": has_own_recording(voice, feeling), "path": str(path.resolve())}
+        for text, voice, feeling, path in jobs]}).encode()
     texts = {path.stem: text for text, voice, feeling, path in jobs}
     weak = []
-    with open(log_file, "w", encoding="utf-8") as errors:
-        process = subprocess.Popen([str(PYTHON), str(WORKER), str(job_file)], stdout=subprocess.PIPE,
-                                   stderr=errors, text=True, encoding="utf-8", errors="replace",
-                                   creationflags=NO_WINDOW)
-        for line in process.stdout:
-            if line.startswith("LINE "):
-                _, rating, key = line.split()
+    with _running_voices() as connection:
+        try:
+            connection.send_bytes(request)
+            while True:
+                answer = connection.recv_bytes().decode()
+                if answer == "DONE":
+                    break
+                if answer.startswith("ERROR "):
+                    raise _failure(answer[6:])
+                _, rating, key = answer.split()
                 if float(rating) < WEAK:
                     weak.append(texts[key])
                 progress()
-        process.wait()
-    if process.returncode or any(not job[3].exists() for job in jobs):
-        details = log_file.read_text(encoding="utf-8", errors="replace").strip()[-800:]
-        raise FilmError(f"The local voices stopped working.\n(Details: {details})")
+        except (EOFError, OSError):
+            raise _failure()
+    if any(not job[3].exists() for job in jobs):
+        raise _failure()
     return weak
