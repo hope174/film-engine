@@ -28,6 +28,7 @@ from .errors import ScriptErrors, ScriptProblem
 from . import reverb
 from .expand import Expander
 from .openal3d import heads
+from .people import ITEM_SOUNDS
 
 # Words that change how a voice speaks. Each maps to adjustments that are
 # added together: rate (percent), pitch (Hz), gain (multiplier), effects.
@@ -192,6 +193,15 @@ class Options:
                 setattr(merged, name, getattr(self, name))
         if other.at is None and not other.says_where():
             merged.at = self.at
+        return merged
+
+    def played_with(self, given):
+        """Like combined_with, for something that has a sound of its own: its trimming and fades are kept too,
+        unless others are given."""
+        merged = self.combined_with(given)
+        for word in ("length", "skip", "fade_in", "fade_out"):
+            if not getattr(merged, word):
+                setattr(merged, word, getattr(self, word))
         return merged
 
     def says_where(self):
@@ -422,6 +432,7 @@ class Script:
     sources: list = field(default_factory=list)   # the expand.Source of each event
     ears: str | None = None    # the head to hear the film through, or None for the one chosen on this computer
     reverb: float = 1.0        # how much of every place's reverb is used
+    worth_checking: list = field(default_factory=list)   # [(line number, words)], odd things the check noticed
     avoid: dict = field(default_factory=dict)     # what not to use -> what to use instead, or ""
 
 
@@ -494,7 +505,8 @@ def parse_script(path):
             if text.startswith("["):
                 if not text.endswith("]"):
                     raise OptionError("This line starts with [ but does not end with ]. Add a ] at the end.")
-                event = _parse_bracket(text[1:-1].strip(), number)
+                inner = text[1:-1].strip()
+                event = _parse_person(inner, number, cast) or _parse_bracket(inner, number)
                 if source.file and source.called_from == number and not sides:
                     event = _only_describes(event, source)
                 if isinstance(event, Cue) and event.action == "avoid":
@@ -559,10 +571,11 @@ def source_problem(source, message, lines=None):
 
 def _only_describes(event, source):
     """A shared file sets things up. It can't make anything happen except inside its actions."""
-    if isinstance(event, Cue) and event.action in ("place", "walls", "object", "area", "spot", "door", "emitter", "feet", "avoid", "reverb"):
+    if isinstance(event, Cue) and event.action in ("place", "walls", "object", "area", "spot", "door", "emitter", "item", "feet", "avoid",
+                                                  "reverb"):
         event.defining = True
         return event
-    raise OptionError("A shared file can only describe things: the cast, places, walls, objects, spots, doors, emitters, feet, reverb, "
+    raise OptionError("A shared file can only describe things: the cast, places, walls, objects, spots, doors, emitters, items, feet, reverb, "
                       "values, avoid and actions. Put this inside an  [action: ...]  or in the script.")
 
 
@@ -581,7 +594,9 @@ def _check_avoided(script, event, source, problem):
     if isinstance(event, (Sound, StartChannel, Walk)):
         used.append(event.name)
     if isinstance(event, Cue):
-        used += [event.words[w] for w in ("sound", "opens", "closes", "floor", "with") if w in event.words]
+        used += [event.words[w] for w in ("sound", "opens", "closes", "floor", *ITEM_SOUNDS) if w in event.words]
+        if event.action == "move":
+            used.append(event.words.get("with", ""))
         if event.action == "feet":
             used.append(event.words.get("set", ""))
     options = getattr(event, "options", None)
@@ -749,13 +764,14 @@ def _parse_bracket(inner, number):
 
 # ---------------------------------------------------------------- the stage
 
-CUE = re.compile(r"^(place|walls|object|area|pose|face|spot|door|emitter|feet|put|move|start|listener|follow|open|close|avoid|reverb|ears)\b\s*:?\s*(.*)$",
+CUE = re.compile(r"^(place|walls|object|area|pose|face|spot|door|emitter|item|feet|put|move|start|listener|follow|open|close|avoid|reverb|ears)\b\s*:?\s*(.*)$",
                  re.IGNORECASE)
-CLAUSE = re.compile(r"^(to|at|from|near|sound|floor|opens|closes|with|use)\s+(?:the\s+)?(.+)$", re.IGNORECASE)
+CLAUSE = re.compile(r"^(to|at|from|near|sound|floor|opens|closes|with|use|lift|set down|give|sip|pour|like|holds)\s+(?:the\s+)?(.+)$", re.IGNORECASE)
 # Which named parts each cue takes.
 CUE_WORDS = {
     "place": {"from", "near", "floor"}, "spot": set(), "door": {"to", "opens", "closes"},
-    "emitter": {"sound", "at"}, "feet": set(), "put": {"at", "to"}, "move": {"to", "at", "with"},
+    "emitter": {"sound", "at"}, "item": {"at", "with", "like", "holds", *ITEM_SOUNDS},
+    "feet": set(), "put": {"at", "to"}, "move": {"to", "at", "with"},
     "walls": set(), "object": set(), "area": {"floor"}, "pose": set(), "face": {"to", "at"},
     "start": set(), "listener": set(), "follow": set(), "open": set(), "close": set(), "avoid": {"use"},
 }
@@ -769,6 +785,31 @@ CUE_SIZES = {
 POSES = {"stand": "standing", "standing": "standing", "sit": "sitting", "sitting": "sitting", "lie": "lying",
          "lying": "lying", "lying down": "lying"}
 KINDS = {"seat": "seat", "chair": "seat", "bed": "bed", "solid": "solid"}
+# What a person can do, in [Mara: pick up mug]. Each is a pattern and what it means, tried in this order.
+THE = r"(?:(?:the|their|his|her|a)\s+)?"
+DEEDS = [(re.compile(rf"^{pattern}$", re.IGNORECASE), meaning) for pattern, meaning in (
+    (r"(?:fall|go)(?:\s+back)?(?:\s+to)?\s+(?:asleep|sleep)", "sleep"),
+    (r"wake(?:\s+up)?", "wake"),
+    (rf"(?:walk|go|move)(?:\s+over|\s+back)?\s+(?:to|into)\s+{THE}(?P<to>.+)", "walk"),
+    (rf"run(?:\s+over|\s+back)?\s+(?:to|into)\s+{THE}(?P<to>.+)", "run"),
+    (rf"(?:sit|lie)(?:\s+down)?\s+(?:on|in|at)\s+{THE}(?P<to>.+)", "walk"),
+    (r"(?P<pose>sit|stand|lie)(?:\s+(?:down|up))?", "pose"),
+    (rf"(?:face|turn\s+to|look\s+at)\s+{THE}(?P<to>.+)", "face"),
+    (rf"(?P<door>open|close)\s+{THE}(?P<what>.+)", "door"),
+    (rf"(?:pick\s+up|take|grab)\s+{THE}(?P<what>.+)", "pick up"),
+    (rf"(?:put|set)\s+(?:down\s+)?{THE}(?P<what>.+?)(?:\s+down)?\s+(?:on|in|at)\s+{THE}(?P<to>.+)", "put down"),
+    (rf"(?:put|set)\s+down\s+{THE}(?P<what>.+)", "put down"),
+    (rf"(?:put|set)\s+{THE}(?P<what>.+?)\s+down", "put down"),
+    (rf"(?:give|hand)\s+{THE}(?P<what>.+?)\s+to\s+(?P<to>.+)", "give"),
+    (rf"(?:finish|drink\s+up)\s+{THE}(?P<what>.+)", "finish"),
+    (rf"(?:drink|sip)(?:\s+from)?\s+{THE}(?P<what>.+)", "drink"),
+    (rf"fill\s+{THE}(?P<what>.+?)\s+with\s+(?P<with>.+)", "fill"),
+    (rf"empty\s+{THE}(?P<what>.+)", "empty"),
+    (rf"use\s+{THE}(?P<what>.+)", "use"),
+)]
+DEED_EXAMPLES = ["walk to sink", "run to front door", "sit on couch", "lie on bed", "sit", "stand", "lie down", "face window",
+                 "open front door", "close front door", "pick up mug", "put mug on table", "put down mug", "give mug to Keeper",
+                 "fill mug with coffee", "drink from mug", "finish mug", "empty mug", "use stove", "fall asleep", "wake up"]
 CUE_EXAMPLES = {
     "place": "[place: Kitchen]", "walls": "[walls: left 1.5, right 1.5, ahead 1.2, back 1.5]",
     "object": "[object: table, right 0.5, back 0.8, width 0.9, depth 0.5, height 0.75]",
@@ -776,11 +817,48 @@ CUE_EXAMPLES = {
     "pose": "[pose: Mara, sitting]", "face": "[face: Mara to Keeper]", "spot": "[spot: sink, angle -30, distance 0.9]",
     "door": "[door: front door, to porch, angle 35, distance 3]",
     "emitter": "[emitter: fridge, sound fridge-hum, angle -50, distance 1.4]", "feet": "[feet: Mara, Foot_Wood_BareWalk]",
+    "item": "[item: mug, at table, lift cup-lift, set down cup-down, sip cup-sip, holds coffee]",
     "put": "[put: Mara at sink]", "move": "[move: Mara to sink]", "start": "[start: fridge]",
     "listener": "[listener: at sink]", "follow": "[follow: Mara] or [follow: Mara, closely]", "open": "[open: front door]",
     "close": "[close: front door]", "avoid": "[avoid: door-slam, use door-close]",
     "reverb": "[reverb: hallway, amount 30, decay 0.7, brightness 50, size 5]", "ears": "[ears: studio]",
 }
+
+
+def _parse_person(inner, number, cast):
+    """[Mara: pick up mug], or None if the line doesn't start with someone in the cast."""
+    name, colon, rest = inner.partition(":")
+    key = " ".join(name.lower().split())
+    if not colon or key not in cast or key in SOUND_WORDS or key in AUDIO_CHANNELS or CUE.match(key):
+        return None
+    name, (deed, _, more) = cast[key].name, rest.strip().partition(",")
+    deed, more = " ".join(deed.split()), more.strip()
+    match, verb = next(((p.match(deed), meaning) for p, meaning in DEEDS if p.match(deed)), (None, None))
+    if not match:
+        close = difflib.get_close_matches(deed.lower(), DEED_EXAMPLES, n=1, cutoff=0.6)
+        raise OptionError(f'I don\'t know how {name} can "{deed}". ' + (f"Did you mean something like  {close[0]}?  " if close else "")
+                          + "People can: " + ", ".join(DEED_EXAMPLES) + f". If {name} says it, leave out the brackets.")
+    found = {k: v for k, v in match.groupdict().items() if v}
+    tail = f", {more}" if more else ""
+    if verb in ("walk", "run"):
+        hurry = ", pace 0.3" if verb == "run" and "pace" not in more else ""
+        return _parse_cue("move", f"{name} to {found['to']}{tail}{hurry}", number)
+    if verb == "face":
+        return _parse_cue("face", f"{name}, ahead" if found["to"].lower() == "ahead" else f"{name} to {found['to']}{tail}", number)
+    if verb == "pose":
+        return _parse_cue("pose", f"{name}, {found['pose']}{tail}", number)
+    if verb == "door":
+        cue = _parse_cue(found["door"].lower(), f"{found['what']}{tail}", number)
+        cue.words["by"] = name
+        return cue
+    parts = [p.strip() for p in more.split(",") if p.strip()]
+    sounds = [p for p in parts if re.match(r"^sound\s+\S", p, re.IGNORECASE)]
+    options = parse_options(",".join(p for p in parts if p not in sounds))
+    if options.loop or options.at or options.says_where():
+        raise OptionError(f"This can't loop or have a place of its own. It should look like  [{name}: {deed}]")
+    if sounds:
+        found["sound"] = sounds[0][5:].strip()
+    return Cue("act", name, options, number, {"verb": verb, "deed": deed, **found})
 
 
 def _parse_cue(action, rest, number):
@@ -802,7 +880,7 @@ def _parse_cue(action, rest, number):
         return Cue(action, _known_head(rest), Options(), number)
     if action == "reverb":
         return _parse_reverb(parts, number)
-    if action in ("place", "object", "area", "spot", "door", "emitter") and (re.search(r"[{}=:()]|\band\b", name, re.IGNORECASE)):
+    if action in ("place", "object", "area", "spot", "door", "emitter", "item") and (re.search(r"[{}=:()]|\band\b", name, re.IGNORECASE)):
         raise OptionError(f'"{name}" can\'t be used as a name. Leave out the word "and" and any symbols.')
     if action == "feet":
         if len(parts) != 2 or not parts[1]:
@@ -830,6 +908,8 @@ def _parse_cue(action, rest, number):
         match = CLAUSE.match(part)
         if part.lower() in ("always on", "always") and action == "emitter":
             always = True
+        elif part.lower() == "empty" and action == "item":
+            words["holds"] = ""
         elif part.lower() in ("open", "closed") and action == "door":
             words["state"] = part.lower()
         elif match and not NUMBER_SETTINGS.match(part.lower()) and match.group(1).lower() in CUE_WORDS[action]:

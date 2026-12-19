@@ -17,6 +17,7 @@ from .errors import FilmError, ScriptErrors, ScriptProblem
 from .paths import GAINS_FILE, SHARED_SOUNDS_DIR, SOUND_FOLDERS_FILE
 from .script import (Cue, Line, Options, Pause, Scene, SideEnd, SideStart, Sound, StartChannel, Stop, Walk,
                      source_problem)
+from .people import ITEM_SOUNDS
 from .stage import StageError, World
 
 DEFAULT_STOP_FADE = 1.0
@@ -26,6 +27,7 @@ DUCK_LEVEL, DUCK_WORDS = 0.45, 0.22
 WORDS = (300, 4000)  # Hz
 RECORDING_FOLDERS = ("voice", "recordings")
 NOT_IN_THE_ROOM = {"dry", "thought", "dream"}   # effects for what isn't really said in the place, so it gets no reverb
+ASLEEP_TOO = {"thought", "dream"}               # what can be heard from someone who is asleep
 WALK_STEPS = 6       # footsteps in a walk when the script doesn't say
 WALK_PACE = 0.55     # seconds between footsteps
 PART_TAIL = 1.0      # when only a part of a film is made, sounds may ring on this long after it
@@ -193,8 +195,10 @@ def _check(script, finder):
         elif isinstance(event, Walk):
             step_sets = [event.name]
         elif isinstance(event, Cue):
-            wanted = [event.words[w] for w in ("sound", "opens", "closes") if w in event.words]
-            step_sets = [event.words[w] for w in ("floor", "with", "set") if w in event.words]
+            wanted = [event.words[w] for w in ("sound", "opens", "closes", *ITEM_SOUNDS) if w in event.words]
+            step_sets = [event.words[w] for w in ("floor", "set") if w in event.words]
+            if event.action == "move" and "with" in event.words:
+                step_sets.append(event.words["with"])
         messages = [missing_steps(name) for name in step_sets if not finder.steps(name)]
         for name in wanted:
             try:
@@ -205,18 +209,20 @@ def _check(script, finder):
             if (source.number, source.file_line, message) not in told:
                 told.add((source.number, source.file_line, message))
                 problems.append(source_problem(source, message))
-    _, stage_problems = rehearse(script)
+    world, stage_problems = rehearse(script)
+    script.worth_checking = world.noticed
     problems += stage_problems
     if problems:
         raise ScriptErrors(sorted(problems, key=lambda p: p.line_number))
     return resolved
 
 
-def _where(event, world):
+def _where(event, world, t=0.0):
     """The stage position of a line or sound, or None to use its own angle and distance."""
     opts = event.options
     if isinstance(event, Line):
         character = event.speaker
+        world.speaks(character, t, bool(ASLEEP_TOO & set(opts.effects)))
         if opts.at is None and not opts.says_where() and world.is_placed(character):
             world.check_heard(character)
             return stage.Source(character=character)
@@ -235,11 +241,13 @@ def rehearse(script, last_line=None):
     takes a second. Returns (the World, problems). last_line stops after that line of the script."""
     world, problems, t = World(), [], 0.0
     world.playing = {}
+    world.noticed = []      # [(line number, words)], what the stage noted, for the check to pass on
     told = set()
     for event, source in zip(script.events, script.sources):
         if last_line is not None and source.called_from > last_line:
             break
         t += 1.0
+        before = len(world.notes)
         try:
             if isinstance(event, Cue):
                 _apply_cue(event, world, t, world.playing)
@@ -259,6 +267,9 @@ def rehearse(script, last_line=None):
             if key not in told:
                 told.add(key)
                 problems.append(source_problem(source, str(e)))
+        for _, words in world.notes[before:]:
+            if (source.called_from, words) not in world.noticed:
+                world.noticed.append((source.called_from, words))
     world.time = t + 60.0  # long enough for everyone to have arrived
     return world, problems
 
@@ -295,6 +306,10 @@ def _apply_cue(cue, world, t, playing=()):
                        cue.sizes.get("width"))
     elif cue.action == "emitter":
         world.add_emitter(name, words.get("sound"), words.get("at"), opts, "always" in words)
+    elif cue.action == "item":
+        world.add_item(name, words, opts)
+    elif cue.action == "act":
+        return "act", world.act(name, words, t)
     elif cue.action == "feet":
         world.feet[name.lower()] = words["set"]
     elif cue.action == "put":
@@ -306,6 +321,7 @@ def _apply_cue(cue, world, t, playing=()):
     elif cue.action == "follow":
         world.follow(name, t, "closely" in words)
     elif cue.action in ("open", "close"):
+        world.uses_door(name, t, words.get("by"))
         return "door", world.set_door(name, cue.action == "open", t + (0.2 if cue.action == "open" else 0.4))
     elif cue.action == "start":
         key = world.emitter(name)
@@ -468,6 +484,13 @@ def _render(script, output_base, formats, say, placer, kind, part=None):
             item.fade_out = fade
         finished.append(item)
 
+    def play(sound, opts, source, begin):
+        """Add the sound something makes, from where it is. Returns how long it is."""
+        dry = _raw(audio.trim(finder.find(sound), opts.skip, opts.length), opts)
+        clip = _side(dry, opts, placer, source)
+        placed.append(Placed(begin, clip, "sound", sound, scene, source, opts, dry if reverbs else None))
+        return audio.seconds(clip)
+
     marks, scenes = [], []   # [(line number, time)] and [(time, name, line number)]
     for event in script.events:
         marks.append((source_of[id(event)].called_from, t))
@@ -479,10 +502,10 @@ def _render(script, output_base, formats, say, placer, kind, part=None):
             else:
                 clip = audio.load(speech[requests[id(event)]])
             spoken_length = audio.seconds(clip)
-            source = _where(event, world)
+            start = (last_line_start if opts.overlap else t) + opts.delay
+            source = _where(event, world, start)
             dry = _raw(clip, opts)
             clip = _side(dry, opts, placer, source)
-            start = (last_line_start if opts.overlap else t) + opts.delay
             placed.append(Placed(start, clip, "speech", f"{ids[id(event)]} {member.name}", scene, source, opts, dry if reverbs else None))
             _notice_jump(heard_at, notes, event.speaker, member.name, opts, source, start, scene)
             speech_spans.append((start, start + spoken_length))
@@ -577,18 +600,19 @@ def _render(script, output_base, formats, say, placer, kind, part=None):
                 log.append(f"{_fmt_time(begin)}  [{details.name} {'opens' if event.action == 'open' else 'closes'}]")
                 sound = details.opens if event.action == "open" else details.closes
                 if sound:
-                    opts = details.options.combined_with(event.options)
-                    for word in ("length", "skip", "fade_in", "fade_out"):
-                        if not getattr(opts, word):
-                            setattr(opts, word, getattr(details.options, word))
                     source = world.find(details.name)
                     if world.here in (details.place, details.to):
                         source.place = world.here
-                    dry = _raw(audio.trim(finder.find(sound), opts.skip, opts.length), opts)
-                    clip = _side(dry, opts, placer, source)
-                    placed.append(Placed(begin, clip, "sound", sound, scene, source, opts, dry if reverbs else None))
+                    seconds = play(sound, details.options.played_with(event.options), source, begin)
                     if not event.options.nowait:
-                        t = begin + audio.seconds(clip)
+                        t = begin + seconds
+            elif result == "act":
+                log.append(f"{_fmt_time(begin)}  [{event.name}: {event.words['deed']}]")
+                if details.sound:
+                    seconds = play(details.sound, (details.options or Options()).played_with(event.options), details.source, begin)
+                    last_was_line = False
+                    if not event.options.nowait:
+                        t = begin + seconds
             if event.action in ("move", "open", "close"):
                 last_was_line = False
         elif isinstance(event, SideStart):

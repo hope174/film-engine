@@ -77,6 +77,10 @@ example doesn't behave as labelled. Run it after any change to the script format
    `where` and F2 in the window.
    `[follow: X]` keeps the listener in the middle of X's room (`"with"`); `closely` puts them at X's ears (`"follow"`).
    `World.check_walks` notes walks that can't be told by ear, since left and right are heard far better than front and back.
+   `people.py` holds `Company`, the half of `World` that knows what people carry and whether they are awake. `[Mara: pick up mug]`
+   is parsed by `script._parse_person`: walking, turning, sitting and doors become the ordinary cues, and the rest an `act` cue
+   for `Company.act`, which raises `StageError` for what can't happen and adds to `World.notes` for what is only odd.
+   `rehearse` collects those notes with their lines in `World.noticed`, and `check` passes them on as `Script.worth_checking`.
    `shapes.py` is the geometry for places with `[walls:]` or `[object:]` lines (`World.built`): a visibility-graph
    path around furniture (`way_around`), how much is in the way of a sound (`shade`), and sound coming by way of doors
    (`through_doors`). It is plain numpy with no physics engine and no reflections. `World.heard` folds shade into the

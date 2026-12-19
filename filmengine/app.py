@@ -1002,6 +1002,9 @@ class FilmMaker(wx.Frame):
             return
         lines = sum(isinstance(e, Line) for e in script.events)
         message = f"No problems found. {len(script.cast)} characters and {lines} spoken lines."
+        if script.worth_checking:
+            message += "\n\nWorth checking, in case it isn't what you meant:\n" + "\n".join(
+                f"Line {line}: {words}" for line, words in script.worth_checking)
         self.say(message)
         self.tell(message, "Check script")
 

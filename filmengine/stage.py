@@ -22,7 +22,7 @@ from dataclasses import dataclass, field, replace
 import numpy as np
 
 from . import shapes
-from .errors import FilmError
+from .people import Company, StageError
 
 RATE = 100             # positions are worked out this many times a second
 STEPS_PER_UNIT = 3.7   # footsteps in a walk of distance 1
@@ -36,10 +36,6 @@ BESIDE = 0.5           # walking to a person stops this far from them
 TURN_SECONDS = 0.5      # turning your head
 POSE_SECONDS = 0.6      # sitting down or standing up
 RESERVED = {"music", "ambience", "background", "all"}
-
-
-class StageError(FilmError):
-    """A cue that can't be carried out. The message is for the writer of the script."""
 
 
 @dataclass
@@ -143,8 +139,11 @@ def _steps_at(changes, grid, first):
     return [values[i] if i >= 0 else first for i in index]
 
 
-class World:
+class World(Company):
+    _source = Source
+
     def __init__(self):
+        super().__init__()
         self.places = {}
         self.doors = {}
         self.emitters = {}
@@ -213,6 +212,8 @@ class World:
         key = " ".join(name.lower().split())
         if key in self.tracks:
             return Source(character=key)
+        if key in self.items:
+            return self.item_source(self.items[key])
         here = [self.here] if self.here else []
         for place in here + [p for p in self.places if p != self.here]:
             if key in self.places[place].spots:
@@ -227,10 +228,10 @@ class World:
             return self.find(self.emitters[key].target)
         if key in self.places:
             return Source(position=self.places[key].origin, place=key)
-        known = set(self.tracks) | set(self.doors) | set(self.places)
+        known = set(self.tracks) | set(self.doors) | set(self.places) | set(self.items)
         for place in self.places.values():
             known |= set(place.spots)
-        raise self._unknown(name, known, "a spot, door, place or placed character")
+        raise self._unknown(name, known, "a spot, door, place, item or placed character")
 
     def built(self, place):
         """True if a place has walls or objects, so its shapes count."""
@@ -523,7 +524,10 @@ class World:
         return key
 
     def pose(self, character, pose, t):
-        self._set_pose(self._someone(character), pose, t)
+        key = self._someone(character)
+        if pose == "standing":
+            self._awake(key)
+        self._set_pose(key, pose, t)
 
     def _set_pose(self, key, pose, t):
         self.poses[key] = [p for p in self.poses.get(key, []) if p[0] < t] + [(t, pose)]
@@ -570,6 +574,7 @@ class World:
         if key not in self.tracks:
             raise StageError(f"{character} isn't anywhere yet. Put them somewhere first, such as  "
                              f"[put: {character} at door]")
+        self._awake(key)
         start_place = self.place_of(key, t)
         position, place, name, pose = self._goal(key, to, options.angle, options.distance, t)
         if self.places[start_place].group != self.places[place].group:
@@ -1000,7 +1005,7 @@ class World:
                     self.spoken(value.character) if value.character else self._called(value.position)) if how == "at" else ""
                 out.append(f"{self.spoken(key)}: {where(Source(character=key))}, in "
                            f"{self.places[self.place_of(key, t)].name}" + ("" if pose == "standing" else f", {pose}")
-                           + looking + ".")
+                           + self.carried(key) + looking + ".")
         else:
             out.append("Nobody has been put anywhere yet.")
         if playing:
@@ -1014,6 +1019,9 @@ class World:
             out += [f"{thing.name}: {where(Source(position=self._point(self.here, (thing.x, thing.y)), place=self.here))}, "
                     f"{thing.width:g} wide, {thing.depth:g} deep, {thing.height:g} high{kinds[thing.kind]}."
                     for thing in things.values()]
+        items = self.items_in(self.here)
+        if items:
+            out += ["", f"Items in {self.places[self.here].name}:"] + [f"{name}: {where(source)}." for name, source in items]
         if self.places[self.here].walls:
             left, right, back, front = self.places[self.here].walls
             out += ["", f"Walls of {self.places[self.here].name}, from its middle: {-left:g} to the left, {right:g} to the "

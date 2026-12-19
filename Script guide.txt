@@ -295,6 +295,34 @@ To hear a map described, and to have it checked for things that overlap or block
 A map is all on one floor for now. Stairs can't be described yet.
 
 
+PEOPLE WHO DO THINGS
+
+The engine can remember what people are doing, and tell you when something couldn't have happened.
+Put a name and what they do in square brackets:
+
+    [item: mug, at counter, lift cup-lift, set down cup-down, sip cup-sip, holds coffee]
+    [Mara: walk to counter]
+    [Mara: pick up mug]
+    [Mara: drink from mug]
+    [Mara: sit on couch]
+    [Mara: fall asleep]
+
+Once she has picked the mug up, its sounds come from wherever she is. You can look up everything
+people can do with the word list, or in Syntax.txt.
+
+Checking the script finds two kinds of thing.
+
+Problems have to be fixed, because they can't happen: picking up something that is in another room,
+drinking from an empty mug, opening a door from across the house, or walking while asleep.
+
+Things worth checking are only odd, and the film can still be made: someone who talks while asleep,
+who falls asleep holding a mug, or who carries three things at once, or a door that moves with nobody
+near it. The last one is only noticed in places that have walls or objects.
+
+The older way of writing still works, and the two can be mixed. The engine only knows about what is
+written as a person doing something, so  [sound: cup-sip]  on its own is never checked.
+
+
 WHOSE EARS
 
 The shape of your head and ears is how you tell front from behind. Films copy a head that suits most

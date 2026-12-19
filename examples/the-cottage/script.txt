@@ -9,18 +9,26 @@ Keeper = Guy
 
 Scene: The Kitchen
 [place: Kitchen]
-[put: Mara at front of the stove]
+[item: cup, at counter, lift click, set down thud, holds tea]
+[put: Mara at front of the counter]
 [put: Keeper at porch]
 [follow: Mara]
-Narrator: Mara was standing at the stove when the keeper knocked.
+Narrator: Mara was pouring the tea when the keeper knocked.
 [sound: knock, at front door]
 Mara: Coming!
-[move: Mara to front door]
-[open: front door]
+[Mara: walk to front door]
+[Mara: open front door]
 Keeper: Good evening. I smelled soup.
 Mara: Then you had better come in.
-[move: Keeper to chair, nowait]
+[Keeper: sit on chair, nowait]
 Mara: Mind the table.
+[Mara: walk to front of the counter]
+[Mara: pick up cup]
+[Mara: walk to Keeper]
+[Mara: give cup to Keeper]
+Keeper: Thank you. That is much better.
+[Keeper: finish cup]
+[Keeper: put cup on table]
 
 [pause 1]
 [stop all, fade out 3]

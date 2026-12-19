@@ -139,7 +139,7 @@ def stage_names(text, script_path, line_number=None):
     found = {k: [] for k in ("characters", "places", "spots", "doors", "emitters", "actions")}
     lines = text.splitlines()
     expander = Expander(script_path, read_text, lambda source, message: None)
-    kinds = {"place": "places", "object": "spots", "spot": "spots", "door": "doors", "emitter": "emitters"}
+    kinds = {"place": "places", "object": "spots", "spot": "spots", "door": "doors", "emitter": "emitters", "item": "spots"}
     for source in expander.run(lines):
         line = source.text.strip()
         if line.startswith("["):

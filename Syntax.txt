@@ -310,6 +310,74 @@ Wrong:
     (Nobody has said where Mara is yet. Use put first.)
 
 
+PEOPLE WHO DO THINGS
+
+Write someone's name, a colon and what they do, in square brackets. The engine remembers it.
+They can walk to, run to, sit on, lie on, sit, stand, lie down, face, open, close, pick up, put down, put on,
+give to, fill with, drink from, finish, empty, use, fall asleep and wake up.
+It is a mistake if it could not really happen, such as using a stove from across the room.
+sound gives any of these a sound. nowait lets the story go on during it.
+Right:
+    [place: Kitchen]
+    [spot: stove, distance 0.9]
+    [spot: sofa, right 2]
+    [put: Mara, ahead 0.6]
+    [Mara: use stove, sound click]
+    [Mara: walk to sofa]
+    [Mara: sit]
+    [Mara: fall asleep]
+    [Mara: wake up]
+Wrong:
+    [place: Kitchen]
+    [spot: stove, distance 0.9]
+    [put: Mara, back 2]
+    [Mara: use stove]
+    (She is too far away. Write [Mara: walk to stove] first.)
+Wrong:
+    [place: Kitchen]
+    [spot: stove, distance 0.9]
+    [put: Mara, ahead 0.6]
+    [Mara: lie down]
+    [Mara: fall asleep]
+    [Mara: walk to stove]
+    (She is asleep.)
+
+
+ITEMS
+
+An item is something people can carry. It goes where its holder goes, and at can follow it.
+Give it the sounds it makes: lift, set down, give, sip and pour. Leave out any you don't need.
+holds says what is in it, or write empty. like copies the sounds of another item. with puts it in someone's hands.
+Right:
+    [place: Kitchen]
+    [spot: table, distance 0.9]
+    [put: Mara, ahead 0.6]
+    [put: Keeper, left 0.4, ahead 0.6]
+    [item: mug, at table, lift click, set down thud, holds coffee]
+    [item: blue mug, like mug, with Keeper, empty]
+    [Mara: pick up mug]
+    [Mara: drink from mug]
+    [Mara: give mug to Keeper]
+    [Keeper: finish mug]
+    [Keeper: put mug on table]
+    [sound: beep, at mug]
+Wrong:
+    [place: Kitchen]
+    [spot: table, distance 0.9]
+    [put: Mara, ahead 0.6]
+    [item: mug, at table]
+    [Mara: drink from mug]
+    (She hasn't picked it up.)
+Wrong:
+    [place: Kitchen]
+    [spot: table, distance 0.9]
+    [put: Mara, ahead 0.6]
+    [item: mug, at table, empty]
+    [Mara: pick up mug]
+    [Mara: drink from mug]
+    (It is empty.)
+
+
 DOORS
 
 A door joins two places. While it is closed, what is behind it is muffled.

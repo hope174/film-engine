@@ -72,6 +72,10 @@ def cmd_check(args):
     script = check_film(find_script(args.film))
     lines = sum(isinstance(e, Line) for e in script.events)
     print(f'"{script.title}" looks good. {len(script.cast)} characters and {lines} spoken lines. No problems found.')
+    if script.worth_checking:
+        print("\nWorth checking, in case it isn't what you meant:")
+        for line, words in script.worth_checking:
+            print(f"Line {line}: {words}")
 
 
 def cmd_where(args):
@@ -223,7 +227,7 @@ def cmd_words(args):
     from . import reverb
     from .effects import EFFECTS
     from .openal3d import heads
-    from .script import CUE_EXAMPLES, DISTANCE_WORDS, FLAGS, HEIGHT_WORDS, MOVEMENTS, POSITION_WORDS, SIZE_WORDS, SPEECH_STYLES, SYNONYMS
+    from .script import CUE_EXAMPLES, DEED_EXAMPLES, DISTANCE_WORDS, FLAGS, HEIGHT_WORDS, MOVEMENTS, POSITION_WORDS, SIZE_WORDS, SPEECH_STYLES, SYNONYMS
 
     groups = [
         ("Speaking styles (voices only)", SPEECH_STYLES),
@@ -242,6 +246,7 @@ def cmd_words(args):
                                     "pan -50", "angle 120", "distance 3"]),
         ("Walk settings (only in [walk: ...])", ["from angle 40", "from distance 2.5", "steps 6", "pace 0.55"]),
         ("Stage lines (Syntax.txt shows how to write each one)", list(CUE_EXAMPLES.values())),
+        ("What people can do, after their name, such as [Mara: pick up mug]", DEED_EXAMPLES),
         ("Measurements for objects, spots, doors and walls", ["left 0.5", "right 0.5", "ahead 0.8", "back 0.8",
                                                              "width 0.9", "depth 0.5", "height 0.75", "turned 45"]),
         ("Reverbs for a place, in [reverb: ...]", list(reverb.ROOMS) + ["off"]),

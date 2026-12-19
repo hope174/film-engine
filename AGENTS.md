@@ -101,6 +101,9 @@ These English voices are known to exist and sound distinct. Use the short name i
 - A whole building is easiest as a map: a text file in plain words, with sizes in feet, brought in with `[map: name]`.
   See MAPS OF WHOLE BUILDINGS in `Script guide.txt`. `filmengine\run.bat map <name>` describes it and checks it, and
   `--from stove` or `--from bed --to stove` says what is around something or how to walk there. Run it after changing a map.
+- Let people do things with `[Mara: pick up mug]`, `[Mara: sit on couch]` or `[Mara: fall asleep]`, and give what they carry an
+  `[item: ...]`. Then `check` catches what couldn't happen, such as using a stove from across the room. It also lists things
+  worth checking, which aren't mistakes. Read them, and fix the ones that aren't meant. See PEOPLE WHO DO THINGS in `Syntax.txt`.
 - Every film is made in 3D for headphones. If `make` prints a line starting `Warning: OpenAL`, the old
   stereo sound was used instead, so tell the user.
 - Give a place `[reverb: ...]` when the real place would have it, such as a hallway, bathroom, stairwell or church. Use the
