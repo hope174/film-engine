@@ -152,7 +152,7 @@ def cmd_sounds(args):
 def cmd_words(args):
     from . import builtin_sounds
     from .effects import EFFECTS
-    from .script import CUE_EXAMPLES, DISTANCE_WORDS, FLAGS, HEIGHT_WORDS, MOVEMENTS, POSITION_WORDS, SPEECH_STYLES, SYNONYMS
+    from .script import CUE_EXAMPLES, DISTANCE_WORDS, FLAGS, HEIGHT_WORDS, MOVEMENTS, POSITION_WORDS, SIZE_WORDS, SPEECH_STYLES, SYNONYMS
 
     groups = [
         ("Speaking styles (voices only)", SPEECH_STYLES),
@@ -162,6 +162,8 @@ def cmd_words(args):
         ("Positions", POSITION_WORDS),
         ("Distances", DISTANCE_WORDS),
         ("Heights (only with 3D sound)", list(HEIGHT_WORDS) + ["up 30"]),
+        ("Sizes (only with 3D sound)", list(SIZE_WORDS) + ["size 90"]),
+        ("Journey settings", ["mph 40 (past ...)", "every 6 (circling)"]),
         ("Movements", MOVEMENTS),
         ("Sound and music options", sorted(FLAGS | {"no duck"})),
         ("Settings with a number", ["fade in 2", "fade out 2", "delay 1.5", "skip 2", "length 3",

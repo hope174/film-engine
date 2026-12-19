@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from filmengine import effects, openal3d, render
+from filmengine.script import parse_options
 from test_stage import HOME, ScriptCase, WholeFilm
 
 REASON = openal3d.works_here()
@@ -61,6 +62,51 @@ class Direction(unittest.TestCase):
             flat = np.sqrt((effects.position(voice, angle, 1) ** 2).mean())
             full = np.sqrt((self.placer.position(voice, angle, 1) ** 2).mean())
             self.assertLess(abs(20 * np.log10(full / flat)), 4, angle)
+
+    def put(self, clip, words):
+        return self.placer.put(clip, parse_options(words))
+
+    def test_pitch_drops_as_something_goes_past(self):
+        t = np.arange(44100 * 6) / 44100
+        tone = np.repeat((0.3 * np.sin(2 * np.pi * 1000 * t))[:, None], 2, axis=1).astype(np.float32)
+        out = self.put(tone, "past left to right, mph 60")
+
+        def pitch(at):
+            part = out[int(at * 44100):][:22050].sum(axis=1) * np.hanning(22050)
+            return np.abs(np.fft.rfft(part, 44100 * 4)).argmax() / 4
+        shift = 60 * 0.447 / 343.3
+        self.assertAlmostEqual(pitch(0.5), 1000 / (1 - shift), delta=6)
+        self.assertAlmostEqual(pitch(5.0), 1000 / (1 + shift), delta=6)
+        self.assertLess(np.abs(np.diff(out, axis=0)).max(), 0.3)
+
+    def test_loudest_as_it_passes(self):
+        clip = effects._filter(noise(16), "bandpass", [200, 3000], order=2)
+        for words in ("past left to right, distance 4, mph 60", "past front to back, up 80, distance 5, mph 90"):
+            full = self.put(clip, words)
+            flat = effects.Placer().put(clip, parse_options(words))
+            blocks = np.sqrt((full[:16 * 44100].reshape(-1, 4410, 2) ** 2).mean(axis=(1, 2)))
+            self.assertAlmostEqual(blocks.argmax() / 10, 8, delta=0.35)
+            middle = slice(int(7.8 * 44100), int(8.2 * 44100))
+            self.assertLess(abs(20 * np.log10(full[middle].std() / flat[middle].std())), 6, words)
+
+    def test_circling_goes_round(self):
+        out = self.put(noise(4), "circling, every 4")
+        ears = [out[int(44100 * s):][:4410].std(axis=0) for s in (0.95, 2.95)]
+        self.assertGreater(ears[0][1], 1.5 * ears[0][0])
+        self.assertGreater(ears[1][0], 1.5 * ears[1][1])
+
+    def test_all_around_is_even_and_keeps_two_channels(self):
+        rain = np.random.default_rng(2).normal(0, 0.1, (44100, 2)).astype(np.float32)
+        out = self.put(rain, "all around, left")
+        self.assertAlmostEqual(out[:, 0].std() / out[:, 1].std(), 1, delta=0.25)
+        self.assertLess(np.corrcoef(out.T)[0, 1], 0.9)
+
+    def test_every_journey_stays_in_bounds(self):
+        for words in effects.JOURNEYS:
+            for extra in ("", ", up 80, distance 5, mph 300", ", behind, wide"):
+                out = self.put(noise(2), words + extra)
+                self.assertEqual(out.shape, (88200, 2))
+                self.assertTrue(np.isfinite(out).all() and 0 < np.abs(out).max() < 3, words + extra)
 
     def test_tiny_and_empty_sounds(self):
         for n in (0, 1, 5):

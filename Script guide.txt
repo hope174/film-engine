@@ -191,6 +191,16 @@ to the side and above are much clearer. It is made for headphones, and can sound
 Anyone straight ahead sounds just as they do without it. It never adds echo.
     [sound: smoke alarm, overhead]
 above, overhead and below set the height, or use up 30 for an exact angle.
+
+Sounds can also travel, and have a size:
+    past left to right, past right to left     go by in a straight line, such as a car. In 3D, the
+    past front to back, past back to front     pitch drops as it goes past, as it does in real life.
+                   mph 40 sets the speed, distance how near it comes, and up 75 takes it overhead.
+    circling       goes round your head, such as a bee. every 3 means three seconds each time round.
+    rising, sinking    moves from low to high, or high to low.
+    wide, all around   a big sound, such as thunder or rain. size 90 sets it in degrees.
+Give a journey a length, such as length 10. A steady sound that is shorter than that is repeated.
+
 The engine tries 3D sound out before using it. If a computer can't manage it, the film is made
 with ordinary sound, and it tells you. The Film menu in Film Maker turns it on or off.
 

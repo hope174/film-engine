@@ -109,6 +109,7 @@ POSITION_WORDS = {
     "behind": 180, "behind left": -135, "behind right": 135,
     "back left": -135, "back right": 135,
 }
+SIZE_WORDS = {"wide": 120, "all around": 360}   # how much of the space around you a sound fills
 HEIGHT_WORDS = {"above": 60, "overhead": 80, "below": -40}   # only heard in films with 3D sound
 DISTANCE_WORDS = {"close": 0.6, "near": 0.6, "very close": 0.35, "nearby": 0.8}
 MOVEMENTS = {
@@ -117,6 +118,10 @@ MOVEMENTS = {
     "from the left": "from left", "from left": "from left",
     "from the right": "from right", "from right": "from right",
     "coming closer": "closer", "approaching": "closer", "getting closer": "closer",
+    "past left to right": "past left to right", "past right to left": "past right to left",
+    "past front to back": "past front to back", "past back to front": "past back to front",
+    "circling": "circling", "circling around": "circling",
+    "rising": "rising", "going up": "rising", "sinking": "sinking", "coming down": "sinking",
     "going away": "away", "moving away": "away", "leaving": "away", "getting further": "away",
 }
 
@@ -124,7 +129,7 @@ MOVEMENTS = {
 # "rate -10%", "pitch +5hz", "pan -50", "angle 120", "distance 2",
 # and for walking: "from angle 40", "from distance 2.5", "steps 6", "pace 0.55"
 NUMBER_SETTINGS = re.compile(
-    r"^(fade in|fade out|from angle|from distance|delay|skip|length|volume|gain|rate|speed|pitch|pan|angle|distance|steps|pace|up)\s*:?\s*"
+    r"^(fade in|fade out|from angle|from distance|delay|skip|length|volume|gain|rate|speed|pitch|pan|angle|distance|steps|pace|up|size|mph|every)\s*:?\s*"
     r"([+-]?\d+(?:\.\d+)?)\s*(%|hz|db|s|sec|secs|second|seconds)?$"
 )
 
@@ -136,7 +141,7 @@ SETTINGS = {"title", "gap", "ending", "format", "cast", "scene", "note", "notes"
 
 
 def all_option_words():
-    return sorted(set(SPEECH_STYLES) | set(SYNONYMS) | FLAGS | set(POSITION_WORDS) | set(DISTANCE_WORDS) | set(HEIGHT_WORDS)
+    return sorted(set(SPEECH_STYLES) | set(SYNONYMS) | FLAGS | set(POSITION_WORDS) | set(DISTANCE_WORDS) | set(HEIGHT_WORDS) | set(SIZE_WORDS)
                   | set(MOVEMENTS) | set(EFFECTS) | {"no duck"})
 
 
@@ -148,6 +153,9 @@ class Options:
     pitch: int = 0
     angle: float | None = None
     up: float | None = None
+    size: float | None = None    # degrees of the space around the listener that it fills
+    mph: float | None = None     # how fast something goes past
+    every: float | None = None   # seconds for each time round, when circling
     distance: float | None = None
     movement: str | None = None
     loop: bool = False
@@ -177,7 +185,7 @@ class Options:
         merged.gain = self.gain * other.gain
         merged.rate = self.rate + other.rate
         merged.pitch = self.pitch + other.pitch
-        for name in ("angle", "up", "distance", "movement", "feeling"):
+        for name in ("angle", "up", "size", "mph", "every", "distance", "movement", "feeling"):
             if getattr(other, name) is None:
                 setattr(merged, name, getattr(self, name))
         if other.at is None and not other.says_where():
@@ -210,6 +218,8 @@ def _apply_word(opts, word):
         opts.distance = DISTANCE_WORDS[word]
     elif word in HEIGHT_WORDS:
         opts.up = HEIGHT_WORDS[word]
+    elif word in SIZE_WORDS:
+        opts.size = SIZE_WORDS[word]
     elif word in MOVEMENTS:
         opts.movement = MOVEMENTS[word]
     elif word in FLAGS:
@@ -240,6 +250,12 @@ def _apply_number(opts, match):
         opts.angle = value
     elif name == "distance":
         opts.distance = max(0.1, value)
+    elif name == "size":
+        opts.size = max(0.0, min(360.0, value))
+    elif name == "mph":
+        opts.mph = max(1.0, min(600.0, value))
+    elif name == "every":
+        opts.every = max(0.5, value)
     elif name == "up":
         opts.up = max(-90.0, min(90.0, value))
     elif name == "from angle":
@@ -292,7 +308,7 @@ def parse_options(text):
 
 
 def _unknown_word_message(piece):
-    setting = re.match(r"^(fade in|fade out|from angle|from distance|delay|skip|length|volume|gain|rate|speed|pitch|pan|angle|distance|steps|pace|up)\b", piece)
+    setting = re.match(r"^(fade in|fade out|from angle|from distance|delay|skip|length|volume|gain|rate|speed|pitch|pan|angle|distance|steps|pace|up|size|mph|every)\b", piece)
     if setting:
         return f'"{piece}" needs a number written in digits, like  {setting.group(1)} 2'
     words = difflib.get_close_matches(piece, all_option_words(), n=6, cutoff=0.6)

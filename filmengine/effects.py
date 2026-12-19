@@ -348,6 +348,40 @@ def mix_wall(audio, wall, placed):
     return placed(audio) * (1 - w) + behind * w
 
 
+JOURNEYS = ("past left to right", "past right to left", "past front to back", "past back to front",
+            "circling", "rising", "sinking")
+USUAL_MPH, USUAL_CIRCLE, USUAL_PASS = 35, 6.0, 3.0
+
+
+def journey(opts, samples):
+    """Where a travelling sound is, every 10 ms: (angle, distance, up, speed away from the
+    listener in metres a second). One unit of distance counts as a metre."""
+    count = max(2, samples // (SR // 100) + 1)
+    t = np.arange(count) / 100
+    angle, up = opts.angle or 0.0, opts.up or 0.0
+    if opts.movement.startswith("past"):
+        closest = opts.distance if opts.distance is not None else USUAL_PASS
+        along = (opts.mph or USUAL_MPH) * 0.447 * (t - t[-1] / 2)
+        if opts.movement in ("past right to left", "past front to back"):
+            along = -along
+        height = closest * np.sin(np.radians(up)) * np.ones(count)
+        aside = closest * np.cos(np.radians(up)) * np.ones(count)
+        if "left" in opts.movement:
+            x, y = along, aside * (-1 if abs(angle) > 90 else 1)
+        else:
+            x, y = aside * (-1 if angle < 0 else 1), along
+        distance = np.sqrt(x ** 2 + y ** 2 + height ** 2)
+        return (np.degrees(np.arctan2(x, y)), distance, np.degrees(np.arcsin(height / distance)),
+                np.gradient(distance, t))
+    distance = np.full(count, float(opts.distance if opts.distance is not None else 1.0))
+    angles, ups = np.full(count, float(angle)), np.full(count, float(up))
+    if opts.movement == "circling":
+        angles = angle + 360 * t / (opts.every or USUAL_CIRCLE)
+    else:
+        ups = np.linspace(-40, 80, count) if opts.movement == "rising" else np.linspace(80, -40, count)
+    return angles, distance, ups, np.zeros(count)
+
+
 class Placer:
     """Places sounds between two speakers. openal3d.Placer does the same in 3D for headphones.
     up is how high a sound is, in degrees, and only 3D sound can do anything with it."""
@@ -355,8 +389,15 @@ class Placer:
     def position(self, audio, angle=None, distance=None, movement=None, up=None):
         return position(audio, angle, distance, movement)
 
-    def place(self, audio, angle, distance, wall, level=None, up=None):
+    def place(self, audio, angle, distance, wall, level=None, up=None, size=None):
         return place_sound(audio, angle, distance, wall, level)
+
+    def put(self, audio, opts):
+        """Place a sound that says for itself where it is, or which way it travels."""
+        if opts.movement in JOURNEYS:
+            angle, distance, _, _ = journey(opts, len(audio))
+            return _moving(audio, angle, distance)
+        return position(audio, opts.angle, opts.distance, opts.movement)
 
 
 EFFECTS = {

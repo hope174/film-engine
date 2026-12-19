@@ -32,7 +32,7 @@ TEST_SECONDS = 30
 ALC_FREQUENCY, ALC_FORMAT_CHANNELS, ALC_FORMAT_TYPE = 0x1007, 0x1990, 0x1991
 ALC_STEREO, ALC_FLOAT = 0x1501, 0x1406
 ALC_HRTF, ALC_OUTPUT_LIMITER = 0x1992, 0x199A
-AL_POSITION, AL_BUFFER = 0x1004, 0x1009
+AL_POSITION, AL_VELOCITY, AL_BUFFER, AL_RADIUS = 0x1004, 0x1006, 0x1009, 0x1031
 AL_FORMAT_MONO_FLOAT32 = 0x10010
 
 
@@ -73,6 +73,7 @@ def _load():
             ("alDeleteSources", None, [c_int, POINTER(c_uint)]),
             ("alSourcei", None, [c_uint, c_int, c_int]),
             ("alSource3f", None, [c_uint, c_int, c_float, c_float, c_float]),
+            ("alSourcef", None, [c_uint, c_int, c_float]),
             ("alSourcePlay", None, [c_uint]),
         ]:
             function = getattr(al, name)
@@ -144,9 +145,11 @@ class Ears:
         heard = self.draw(noise, np.zeros(1), np.zeros(1))
         self.level = float(noise.std() / np.sqrt((heard ** 2).mean()))
 
-    def draw(self, mono, angle, up):
+    def draw(self, mono, angle, up, away=None, size=0.0):
         """mono sound in, stereo out, the same length. angle and up hold one value for every
-        10 ms, or one value for a sound that keeps still."""
+        10 ms, or one value for a sound that keeps still. away is how fast it is leaving, in metres
+        a second, which bends its pitch (the Doppler effect). size is how many degrees of the
+        space around the listener it fills."""
         al, n = self.al, len(mono)
         if n == 0:
             return np.zeros((0, 2), dtype=np.float32)
@@ -155,7 +158,7 @@ class Ears:
         out = np.zeros((total, 2), dtype=np.float32)
         a, e = np.radians(angle), np.radians(up)
         x, y, z = np.sin(a) * np.cos(e), np.sin(e) * np.ones_like(a), -np.cos(a) * np.cos(e)
-        still = len(a) == 1 or (np.ptp(x) < 1e-4 and np.ptp(y) < 1e-4 and np.ptp(z) < 1e-4)
+        still = away is None and len(a) == 1 or away is None and (np.ptp(x) < 1e-4 and np.ptp(y) < 1e-4 and np.ptp(z) < 1e-4)
         al.alGetError()
         buffer, source = c_uint(0), c_uint(0)
         al.alGenBuffers(1, byref(buffer))
@@ -164,6 +167,9 @@ class Ears:
             al.alBufferData(buffer, AL_FORMAT_MONO_FLOAT32, mono.ctypes.data, n * 4, SAMPLE_RATE)
             al.alSourcei(source, AL_BUFFER, buffer.value)
             al.alSource3f(source, AL_POSITION, x[0], y[0], z[0])
+            if size:  # OpenAL works the angle back out from a radius, seen from 1 away
+                radius = np.sin(np.radians(size / 2)) if size <= 180 else 180 / max(360 - size, 0.5)
+                al.alSourcef(source, AL_RADIUS, float(radius))
             al.alSourcePlay(source)
             if al.alGetError():
                 raise OpenALError("OpenAL refused a sound.")
@@ -171,6 +177,8 @@ class Ears:
             for i, at in enumerate(range(0, total, step)):
                 if not still and i < len(a):
                     al.alSource3f(source, AL_POSITION, x[i], y[i], z[i])
+                    if away is not None:
+                        al.alSource3f(source, AL_VELOCITY, x[i] * away[i], y[i] * away[i], z[i] * away[i])
                 al.alcRenderSamplesSOFT(self.device, out[at:].ctypes.data, min(step, total - at))
         finally:
             al.alDeleteSources(1, byref(source))
@@ -196,14 +204,52 @@ class Placer(effects.Placer):
         out = self._around(audio, angles, np.full(count, float(distance if distance is not None else 1.0)), up)
         return effects.approach(out, movement)
 
-    def place(self, audio, angle, distance, wall, level=None, up=None):
+    def place(self, audio, angle, distance, wall, level=None, up=None, size=None):
         return effects.place_sound(audio, angle, distance, wall, level,
-                                   placed=lambda clip: self._around(clip, angle, distance, up))
+                                   placed=lambda clip: self._around(clip, angle, distance, up, size))
 
-    def _around(self, audio, angle, distance, up):
-        mono = effects.from_afar(audio, angle, distance, behind=0.4)
-        up = np.full(len(angle), float(up or 0.0))
+    def put(self, audio, opts):
+        if opts.movement in effects.JOURNEYS:
+            angle, distance, up, away = effects.journey(opts, len(audio))
+            return self._around(audio, angle, distance, up, opts.size, away)
+        if opts.size:
+            count = max(2, len(audio) // BLOCK + 1)
+            angles = np.full(count, float(opts.angle or 0.0))
+            if opts.movement in effects.SWEEPS:
+                angles = np.linspace(*effects.SWEEPS[opts.movement], count)
+            distance = np.full(count, float(opts.distance if opts.distance is not None else 1.0))
+            return effects.approach(self._around(audio, angles, distance, opts.up, opts.size), opts.movement)
+        return self.position(audio, opts.angle, opts.distance, opts.movement, opts.up)
+
+    def _around(self, audio, angle, distance, up, size=None, away=None):
+        if away is not None and np.any(away):
+            # Bending the pitch plays the recording a little early or late, so loudness and distance
+            # have to be put on afterwards, or the loudest moment would miss the closest one.
+            near = np.full(len(angle), 1.0)
+            out = self._draw_sized(audio, angle, near, up, size, away)
+            ears = [effects.from_afar(out[:, [ear, ear]], angle, distance, behind=0.4) for ear in (0, 1)]
+            return np.stack(ears, axis=1)
+        return self._draw_sized(audio, angle, distance, up, size)
+
+    @staticmethod
+    def _mono(audio, angle, distance, away):
+        if away is not None:
+            return audio.mean(axis=1)
+        return effects.from_afar(audio, angle, distance, behind=0.4)
+
+    def _draw_sized(self, audio, angle, distance, up, size=None, away=None):
+        if size:
+            # A big sound keeps its two channels apart, each filling its own half of the space.
+            ups = np.full(len(angle), up or 0.0) if np.ndim(up) == 0 else up
+            halves = [self.ears.draw(self._mono(audio[:, [ear, ear]], angle, distance, away),
+                                     np.asarray(angle, dtype=float) + side * size / 4, ups, away, size / 2)
+                      for ear, side in ((0, -1), (1, 1))]
+            return ((halves[0] + halves[1]) / 2).astype(np.float32)
+        mono = self._mono(audio, angle, distance, away)
+        up = np.full(len(angle), float(up or 0.0)) if np.ndim(up) == 0 else np.asarray(up, dtype=float)
         turned = np.abs((np.asarray(angle) + 180) % 360 - 180)
+        if away is not None and np.any(away):
+            return self.ears.draw(mono, np.asarray(angle, dtype=float), up, away)  # its pitch is changing throughout
         share = np.clip((np.maximum(turned, np.abs(up)) - CLEAN_ANGLE) / (FULL_ANGLE - CLEAN_ANGLE), 0, 1)
         clean = np.stack([mono, mono], axis=1)
         if not share.any():

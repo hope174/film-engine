@@ -286,6 +286,14 @@ Right:
     3D sound: on
     [sound: beep, overhead]
     [sound: click, behind left, up 30]
+Right:
+    3D sound: on
+    [sound: wind, past left to right, mph 40, length 8]
+    [sound: wind, past front to back, up 75, distance 5, mph 120, length 12]
+    [sound: beep, circling, every 3, length 9]
+    [sound: beep, rising]
+    [ambience: rain, all around]
+    [sound: thunder, wide, above]
 Wrong:
     3D sound: loud
     (It can only be on or off.)

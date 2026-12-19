@@ -392,7 +392,11 @@ def _render(script, output_base, formats, say, placer, kind=""):
         elif isinstance(event, Sound):
             opts = event.options
             source = _where(event, world)
-            clip = _shape(audio.trim(finder.find(event.name), opts.skip, opts.length), opts, placer, source)
+            clip = audio.trim(finder.find(event.name), opts.skip, opts.length)
+            wanted = int((opts.length or 0) * SAMPLE_RATE)
+            if opts.movement in effects.JOURNEYS and wanted > len(clip):
+                clip = audio.seamless_loop(clip, wanted)  # a short engine sound can make a long journey
+            clip = _shape(clip, opts, placer, source)
             start = t + opts.delay
             if last_was_line and not opts.nowait:
                 start = max(0.0, start - script.gap / 2)  # a sound needs less gap than speech
@@ -425,7 +429,7 @@ def _render(script, output_base, formats, say, placer, kind=""):
             clip = effects.apply(clip, opts.effects)
             source = _where(event, world)
             if opts.movement is None and source is None:
-                clip = placer.position(clip, opts.angle, opts.distance, up=opts.up)
+                clip = placer.put(clip, opts)
             running[event.channel] = Running(event.channel, event.name, t + opts.delay, clip, opts, source=source,
                                              fade_out=opts.fade_out if opts.fade_out is not None else DEFAULT_STOP_FADE)
             log.append(f"{_fmt_time(t)}  [{event.channel} starts: {event.name}]")
@@ -535,11 +539,11 @@ def _render(script, output_base, formats, say, placer, kind=""):
             clip = audio.seamless_loop(item.audio, length)
         if item.source:
             clip = placer.place(clip, *world.heard(item.source, start, audio.seconds(clip)),
-                                up=opts.up if opts.up is not None else item.source.up)
+                                up=opts.up if opts.up is not None else item.source.up, size=opts.size)
         elif item.fills:
             clip = _fill_place(clip, item.fills, world, start, placer)
         elif opts.movement is not None:  # moves across the whole time it plays
-            clip = placer.position(clip, opts.angle, opts.distance, opts.movement, opts.up)
+            clip = placer.put(clip, opts)
         fade_out = min(item.fade_out, audio.seconds(clip))
         clip = audio.fade(clip, opts.fade_in, fade_out) * opts.gain * _default_level(item.channel)
         if item.channel == "music" and item.end < total - 0.1 and len(item.audio) > 60 * SAMPLE_RATE \
@@ -626,7 +630,7 @@ def _fill_place(clip, place, world, start, placer):
 
 def _on_stage(clip, source, world, start, opts, placer):
     clip = placer.place(clip, *world.heard(source, start, audio.seconds(clip)),
-                        up=opts.up if opts.up is not None else source.up)
+                        up=opts.up if opts.up is not None else source.up, size=opts.size)
     return audio.fade(clip, opts.fade_in, opts.fade_out or 0.0)
 
 
@@ -636,7 +640,7 @@ def _shape(clip, opts, placer, source=None):
         clip = clip[::-1]
     clip = effects.apply(clip, opts.effects)
     if source is None:
-        clip = placer.position(clip, opts.angle, opts.distance, opts.movement, opts.up)
+        clip = placer.put(clip, opts)
         clip = audio.fade(clip, opts.fade_in, opts.fade_out or 0.0)
     return (clip * opts.gain).astype(np.float32)
 
