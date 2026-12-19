@@ -72,6 +72,11 @@ example doesn't behave as labelled. Run it after any change to the script format
    applies them. A sound that keeps still goes through `effects.position`, so it is exactly what the same
    angle and distance give when written by hand. `rehearse` runs the cues with no sound, for `check`,
    `where` and F2 in the window.
+   `shapes.py` is the geometry for places with `[walls:]` or `[object:]` lines (`World.built`): a visibility-graph
+   path around furniture (`way_around`), how much is in the way of a sound (`shade`), and sound coming by way of doors
+   (`through_doors`). It is plain numpy with no physics engine and no reflections. `World.heard` folds shade into the
+   wall value, `World.height` gives elevation, and `World.back_turned` dulls a voice facing away. Places without
+   shapes skip all of it.
    Everything goes through `openal3d.Placer`, which uses OpenAL Soft's HRTF through a loopback device, so it
    needs no sound card and plays nothing. OpenAL does direction only; loudness, distance and doors come from
    `effects.py`. `openal3d.works_here` first tests it in a child process (`sound-check --inside`), and any

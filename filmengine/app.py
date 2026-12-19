@@ -359,12 +359,12 @@ class CueDialog(FormDialog):
         control.SetFocus()
         return False
 
-    def number_ok(self, control, empty_ok=False):
+    def number_ok(self, control, empty_ok=False, minus=False):
         value = control.GetValue().strip()
         if not value and empty_ok:
             return True
         try:
-            if 0 <= float(value) < 1000:
+            if (-1000 if minus else 0) <= float(value) < 1000:
                 return True
         except ValueError:
             pass
@@ -471,6 +471,86 @@ class EmitterDialog(CueDialog):
         return "[" + join_options(f"emitter: {self.name.GetValue().strip()}", f"sound {self.sound.GetValue().strip()}",
                                   f"at {at}" if at else "", f"volume {volume}" if volume != 100 else "",
                                   "always on" if self.always.GetValue() else "") + "]"
+
+
+class ObjectDialog(CueDialog):
+    """A piece of furniture, or anything else people walk around."""
+    KINDS = [("Something solid, such as a table or a fridge", ""), ("Something to sit on", "seat"),
+             ("Something to lie on", "bed")]
+    SIZES = {"": ("0.6", "0.45", "0.9"), "seat": ("0.35", "0.35", "0.45"), "bed": ("1.2", "1.3", "0.45")}
+
+    def __init__(self, parent, names):
+        super().__init__(parent, "Add an object")
+        self.name = self.names("&Name of the object, such as table:", [])
+        self.kind = self.field("&What kind of thing is it:", wx.Choice(self, choices=[k[0] for k in self.KINDS]))
+        self.kind.SetSelection(0)
+        self.kind.Bind(wx.EVT_CHOICE, self.on_kind)
+        self.side = self.field("How far to the &right of the middle of the room. Use minus for the left:",
+                               wx.TextCtrl(self, value="0"))
+        self.front = self.field("How far &ahead of the middle. Use minus for behind:", wx.TextCtrl(self, value="1"))
+        self.sizes = [self.field(label, wx.TextCtrl(self, value=value)) for label, value in zip(
+            ("W&idth, from left to right:", "&Depth, from front to back:",
+             "&Height. A table is 0.75, a counter is 0.9, and a person is 1.7:"), self.SIZES[""])]
+        self.finish()
+        self.name.SetFocus()
+
+    def on_kind(self, event):
+        for control, value in zip(self.sizes, self.SIZES[self.KINDS[self.kind.GetSelection()][1]]):
+            control.SetValue(value)
+
+    def good(self):
+        return (self.name_ok(self.name, "a name") and self.number_ok(self.side, minus=True)
+                and self.number_ok(self.front, minus=True) and all(self.number_ok(c) for c in self.sizes))
+
+    def line(self):
+        width, depth, height = (c.GetValue().strip() for c in self.sizes)
+        return "[" + join_options(f"object: {self.name.GetValue().strip()}", f"right {self.side.GetValue().strip()}",
+                                  f"ahead {self.front.GetValue().strip()}", f"width {width}", f"depth {depth}",
+                                  f"height {height}", self.KINDS[self.kind.GetSelection()][1]) + "]"
+
+
+class WallsDialog(CueDialog):
+    def __init__(self, parent, names):
+        super().__init__(parent, "Walls of this place")
+        self.sides = [self.field(f"How far is the wall {where}:", wx.TextCtrl(self, value="1.5"))
+                      for where in ("on the &left", "on the &right", "&ahead", "&behind")]
+        self.finish()
+        self.sides[0].SetFocus()
+
+    def good(self):
+        return all(self.number_ok(c) for c in self.sides)
+
+    def line(self):
+        left, right, ahead, back = (c.GetValue().strip() for c in self.sides)
+        return f"[walls: left {left}, right {right}, ahead {ahead}, back {back}]"
+
+
+class TurnDialog(CueDialog):
+    """Which way someone faces, or whether they stand, sit or lie down."""
+
+    def __init__(self, parent, names):
+        super().__init__(parent, "Turn, sit, stand or lie down")
+        self.who = self.names("&Who:", names["characters"])
+        self.what = ([("Stand", "pose", "standing"), ("Sit", "pose", "sitting"), ("Lie down", "pose", "lying"),
+                      ("Face straight ahead", "face", "ahead"), ("Face the back of the room", "face", "angle 180"),
+                      ("Face left", "face", "angle -90"), ("Face right", "face", "angle 90")]
+                     + [(f"Face {n}", "to", n) for n in names["characters"] + names["spots"] + names["doors"]])
+        self.choice = self.field("&What they do:", wx.ListBox(self, choices=[w[0] for w in self.what], size=(-1, 200)), 1)
+        self.choice.SetSelection(0)
+        self.finish()
+        self.who.SetFocus()
+
+    def good(self):
+        who = self.who.GetValue().strip()
+        _, how, what = self.what[self.choice.GetSelection()]
+        if how == "to" and what.lower() == who.lower():
+            return self.complain(self.choice, f"{who} can't face themselves.")
+        return self.name_ok(self.who, "who turns")
+
+    def line(self):
+        _, how, what = self.what[self.choice.GetSelection()]
+        who = self.who.GetValue().strip()
+        return f"[face: {who} to {what}]" if how == "to" else f"[{how}: {who}, {what}]"
 
 
 class MoveDialog(CueDialog):
@@ -668,6 +748,12 @@ class FilmMaker(wx.Frame):
              lambda e: self.insert_cue(DoDialog, "actions", "There are no actions above this line yet. Add a new "
                                        "action from the Stage menu first.")),
             None,
+            ("T&urn, sit, stand or lie down...\tCtrl+Shift+F", "Which way someone faces, and how they are",
+             lambda e: self.insert_cue(TurnDialog, "characters", "Add a character first with Control K.")),
+            None,
+            ("Add wa&lls...", "How big this room is", lambda e: self.insert_cue(WallsDialog)),
+            ("Add an ob&ject...", "Furniture that people walk around, sit on or lie on",
+             lambda e: self.insert_cue(ObjectDialog)),
             ("Add a &spot...", "Name somewhere in a place, such as the sink", lambda e: self.insert_cue(SpotDialog)),
             ("Add a doo&r...", "Join two places with a door", lambda e: self.insert_cue(DoorDialog)),
             ("Add an &emitter...", "Something that keeps making a sound, such as a fridge",
@@ -1251,6 +1337,7 @@ class FilmMaker(wx.Frame):
             "F2: hear where everyone is at the line you are on.",
             "Control M: move someone.",
             "Control Shift P: go to a place.",
+            "Control Shift F: turn someone, or have them sit, stand or lie down.",
             "Control Shift L: choose where we listen from.",
             "Control Shift T: start, stop, open or close something.",
             "Control D: do an action.",

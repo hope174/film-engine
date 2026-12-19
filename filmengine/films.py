@@ -109,7 +109,7 @@ def stage_names(text, script_path, line_number=None):
     found = {k: [] for k in ("characters", "places", "spots", "doors", "emitters", "actions")}
     lines = text.splitlines()
     expander = Expander(script_path, read_text, lambda source, message: None)
-    kinds = {"place": "places", "spot": "spots", "door": "doors", "emitter": "emitters"}
+    kinds = {"place": "places", "object": "spots", "spot": "spots", "door": "doors", "emitter": "emitters"}
     for source in expander.run(lines):
         line = source.text.strip()
         if line.startswith("["):
@@ -119,7 +119,7 @@ def stage_names(text, script_path, line_number=None):
         elif CAST_LINE.match(line) and not line.startswith(("#", "//")):
             found["characters"].append(CAST_LINE.match(line).group(1).strip())
     found["actions"] = [(a.name, list(a.holes)) for a in expander.actions.values()]
-    for key in kinds.values():
+    for key in set(kinds.values()):
         found[key] = list({name.lower(): name for name in reversed(found[key])}.values())[::-1]
     return found
 

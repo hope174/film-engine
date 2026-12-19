@@ -8,14 +8,20 @@ distance a source is heard and whether a closed door is in the way.
 Positions are flat coordinates: x to the right, y straight ahead, in the same units as the
 script word "distance" (1 is about as far as someone you are talking to). Standing at the
 middle of a place, a spot is heard at exactly the angle and distance it was given.
+
+A place with walls or objects in it is "built": people walk around the furniture and go through
+doorways, sounds from other rooms come through the doors, and whatever stands in the way dulls them.
+A place without any is just points. shapes.py has the geometry.
 """
 
 import difflib
+import heapq
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
+from . import shapes
 from .errors import FilmError
 
 RATE = 100             # positions are worked out this many times a second
@@ -25,6 +31,8 @@ CUT_SECONDS = 1.0      # one place fades into the next over this long, ending at
 DOOR_SECONDS = 0.25
 CLOSE_LISTENER = 0.8   # when the listener is right with someone, nothing is nearer than this
 BESIDE = 0.5           # walking to a person stops this far from them
+TURN_SECONDS = 0.5      # turning your head
+POSE_SECONDS = 0.6      # sitting down or standing up
 RESERVED = {"music", "ambience", "background", "all"}
 
 
@@ -40,6 +48,9 @@ class Place:
     floor: str | None = None
     spots: dict = field(default_factory=dict)   # lower case name -> (x, y) from the origin
     heights: dict = field(default_factory=dict)   # spots that are above or below, in degrees
+    high: dict = field(default_factory=dict)      # how far spots are from the floor
+    walls: tuple | None = None                    # (left, right, back, front) from the origin
+    things: dict = field(default_factory=dict)    # lower case name -> shapes.Thing, placed from the origin
 
 
 @dataclass
@@ -52,6 +63,7 @@ class Door:
     closes: str | None
     options: object
     changes: list           # [(time, is open)]
+    width: float = 0.4
 
 
 @dataclass
@@ -71,6 +83,7 @@ class Source:
     position: tuple | None = None
     place: str | None = None
     up: float | None = None     # degrees above the listener
+    high: float | None = None   # how far it is from the floor; None is level with the listener
 
 
 @dataclass
@@ -101,6 +114,22 @@ def _ease(values, changes, length):
     return values
 
 
+def _turn_shortest(values, changes, length, before=False):
+    """Like _ease, for angles in degrees: go the short way round. It turns after each change, or before it."""
+    out = np.unwrap(values.astype(float), period=360)
+    for i in sorted(set(changes)):
+        if 0 < i < len(out):
+            jump = (out[i] - out[i - 1] + 180) % 360 - 180
+            out[i:] += out[i - 1] + jump - out[i]
+            if before:
+                start = max(0, i - length)
+                out[start:i] += jump * np.linspace(0, 1, i - start, endpoint=False)
+            else:
+                end = min(len(out), i + length)
+                out[i:end] -= jump * np.linspace(1, 0, end - i, endpoint=False)
+    return out
+
+
 def _steps_at(changes, grid, first):
     """The value in force at each time, from [(time, value)]."""
     times = np.array([c[0] for c in changes]) if changes else np.zeros(0)
@@ -121,6 +150,9 @@ class World:
         self.listening = []     # [(time, "fixed" or "follow", (x, y) or character, floor, place)]
         self.here = None        # the place the listener is in
         self.defining = None    # the place that spots and doors are being added to
+        self.poses = {}         # character -> [(time, "standing", "sitting" or "lying")]
+        self.facing = {}        # character -> [(time, how, value)], see face()
+        self.notes = []         # [(time, words)], things worth telling the writer
         self.silenced = set()   # emitters the script has stopped by name
         self._groups = 0
         self._grid = None
@@ -178,12 +210,13 @@ class World:
         here = [self.here] if self.here else []
         for place in here + [p for p in self.places if p != self.here]:
             if key in self.places[place].spots:
-                return Source(position=self._point(place, self.places[place].spots[key]), place=place,
-                              up=self.places[place].heights.get(key))
+                spot = self.places[place].spots[key]
+                return Source(position=self._point(place, spot), place=place, up=self.places[place].heights.get(key),
+                              high=self._height_of(place, key, spot))
         if key in self.doors:
             door = self.doors[key]
             side = door.to if self.here == door.to else door.place
-            return Source(position=self.door_point(key), place=side)
+            return Source(position=self.door_point(key), place=side, high=1.1 if self.built(side) else None)
         if key in self.emitters and self.emitters[key].target:
             return self.find(self.emitters[key].target)
         if key in self.places:
@@ -192,6 +225,33 @@ class World:
         for place in self.places.values():
             known |= set(place.spots)
         raise self._unknown(name, known, "a spot, door, place or placed character")
+
+    def built(self, place):
+        """True if a place has walls or objects, so its shapes count."""
+        return self.places[place].walls is not None or bool(self.places[place].things)
+
+    def _height_of(self, place, key, spot):
+        """How far a spot is from the floor: as it was given, or the top of whatever it is on."""
+        place = self.places[place]
+        if key in place.high:
+            return place.high[key]
+        return max((t.height for t in place.things.values() if t.holds(spot)), default=None)
+
+    def _walls(self, place):
+        """The walls of a place as (left, right, back, front) on the whole stage, or None."""
+        p = self.places[place]
+        if p.walls is None:
+            return None
+        (x, y), (left, right, back, front) = p.origin, p.walls
+        return x + left, x + right, y + back, y + front
+
+    def _things(self, place):
+        p = self.places[place]
+        return [replace(t, x=t.x + p.origin[0], y=t.y + p.origin[1]) for t in p.things.values()]
+
+    def _people(self, place, t, but=()):
+        """Where everyone else in a place is."""
+        return [self.position_of(k, t) for k in self.tracks if k not in but and self.place_of(k, t) == place]
 
     # ---------- describing the set
 
@@ -235,14 +295,46 @@ class World:
             raise StageError(f"Start with a place, such as  [place: Kitchen]  and then add the {what}.")
         return self.defining
 
-    def add_spot(self, name, angle, distance, up=None):
+    def add_walls(self, left, right, front, back):
+        place = self._need_place("walls")
+        if min(left, right, front, back) <= 0:
+            raise StageError("Give each wall how far it is from the middle of the place, such as  "
+                             "[walls: left 1.5, right 1.5, ahead 1.2, back 1.5]")
+        self.places[place].walls = (-left, right, -back, front)
+        for thing in self.places[place].things.values():
+            self._check_fits(place, thing.name, (thing.x, thing.y))
+
+    def _check_fits(self, place, name, offset):
+        if not shapes.inside_walls(offset, self.places[place].walls, -0.01):
+            raise StageError(f"{name} would be outside the walls of {self.places[place].name}. "
+                             "Move it nearer, or move the walls out.")
+
+    def add_thing(self, name, angle, distance, kind, width=None, depth=None, height=None, turned=None):
+        place = self._need_place("object")
+        key = self._named(name, "object")
+        size = [given if given is not None else usual for given, usual in zip((width, depth, height), shapes.USUAL[kind])]
+        if min(size) <= 0:
+            raise StageError("An object needs a width, depth and height above zero.")
+        # With nothing said about where it is, it stands in the middle.
+        x, y = (0.0, 0.0) if angle is None and distance is None else polar(angle or 0.0, 1.0 if distance is None else distance)
+        self._check_fits(place, name, (x, y))
+        p = self.places[place]
+        p.things[key] = shapes.Thing(self.spoken(key), x, y, *size, turned or 0.0, kind)
+        p.spots[key] = (x, y)
+        p.heights.pop(key, None)
+        p.high.pop(key, None)
+
+    def add_spot(self, name, angle, distance, up=None, high=None):
         place = self._need_place("spot")
         key = self._named(name, "spot")
         self.places[place].spots[key] = polar(angle or 0.0, distance if distance is not None else 1.0)
-        if up is not None:
-            self.places[place].heights[key] = up
+        self._check_fits(place, name, self.places[place].spots[key])
+        for given, where in ((up, self.places[place].heights), (high, self.places[place].high)):
+            where.pop(key, None)
+            if given is not None:
+                where[key] = given
 
-    def add_door(self, name, to, opens, closes, options, is_open):
+    def add_door(self, name, to, opens, closes, options, is_open, width=None):
         place = self._need_place("door")
         key = self._named(name, "door")
         if key in self.doors:
@@ -250,6 +342,13 @@ class World:
         if not to:
             raise StageError(f"Say where the door leads, such as  [door: {name}, to porch, angle 35, distance 3]")
         offset = polar(options.angle or 0.0, options.distance if options.distance is not None else 2.0)
+        walls = self.places[place].walls
+        if walls:
+            gap = min(abs(offset[0] - walls[0]), abs(offset[0] - walls[1]), abs(offset[1] - walls[2]),
+                      abs(offset[1] - walls[3]))
+            if gap > 0.15 or not shapes.inside_walls(offset, walls, -0.15):
+                raise StageError(f"The door {name} isn't in one of the walls of {self.places[place].name}. "
+                                 "Put it exactly as far away as the wall is.")
         there = self._named(to, "place")
         if there == place:
             raise StageError(f"The door {name} leads back to the same place.")
@@ -260,7 +359,8 @@ class World:
             self.places[there] = Place(self.spoken(there), beyond, self.places[place].group)
         elif self.places[there].group != self.places[place].group:
             self._join(there, beyond, self.places[place].group)
-        self.doors[key] = Door(self.spoken(key), place, there, offset, opens, closes, options, [(-1.0, is_open)])
+        self.doors[key] = Door(self.spoken(key), place, there, offset, opens, closes, options,
+                               [(-1.0, is_open)], width or 0.4)
 
     def add_emitter(self, name, sound, at, options, always):
         key = self._named(name, "emitter")
@@ -316,8 +416,32 @@ class World:
         self._listen(t, "fixed", source.position, CLOSE_LISTENER, source.place)
         self.here = self.defining = source.place
 
-    def _goal(self, character, to, angle, distance):
-        """(x, y), place and a name for where someone is going."""
+    def _goal(self, character, to, angle, distance, t):
+        """(x, y), place, a name for where someone is going, and how they will be there (their pose)."""
+        position, place, name = self._target(character, to, angle, distance)
+        if not self.built(place):
+            return position, place, name, "standing"
+        walls, things = self._walls(place), self._things(place)
+        if " ".join(name.lower().split()) in self.doors:
+            return position, place, name, "standing"
+        if not shapes.inside_walls(position, walls, -0.01):
+            raise StageError(f"That is outside the walls of {self.places[place].name}.")
+        # A chair pushed under a table: the thing to sit or lie on comes first.
+        under = sorted((thing for thing in things if thing.holds(position)), key=lambda thing: thing.kind == "solid")
+        if under and under[0].kind != "solid":
+            return position, place, name, "lying" if under[0].kind == "bed" else "sitting"
+        start = self.position_of(character, t) if character in self.tracks else self.places[place].origin
+        people = self._people(place, t, but=(character,))
+        person = self.find(to).character if to else None
+        if person and any(thing.holds(position, 0.1) for thing in things):
+            position = shapes.beside(self.tracks[person][-1][1:], start, BESIDE, things, people, walls)
+        elif under:
+            position = shapes.standing_place(under[0], position, start, things, people, walls)
+        if position is None:
+            raise StageError(f"There is no room for {self.spoken(character)} to stand at {name}. Something is in the way.")
+        return position, place, name, "standing"
+
+    def _target(self, character, to, angle, distance):
         if to:
             source = self.find(to)
             if source.character is None:
@@ -342,14 +466,45 @@ class World:
 
     def put(self, character, to, angle, distance, t):
         key = " ".join(character.lower().split())
-        position, place, _ = self._goal(key, to, angle, distance)
+        position, place, _, pose = self._goal(key, to, angle, distance, t)
         self.names.setdefault(key, character)
         track = [k for k in self.tracks.get(key, []) if k[0] < t]
         if track:
             track.append((t - 1e-3,) + self.position_of(key, t))
         self.tracks[key] = track + [(t, *position)]
         self._at_place(key, place, t)
+        self._set_pose(key, pose, t)
+        if key in self.facing:
+            self._set_facing(key, "front", None, t)
         return key
+
+    def _someone(self, character):
+        key = " ".join(character.lower().split())
+        if key not in self.tracks:
+            raise StageError(f"{character} isn't anywhere yet. Put them somewhere first, such as  "
+                             f"[put: {character} at door]")
+        return key
+
+    def pose(self, character, pose, t):
+        self._set_pose(self._someone(character), pose, t)
+
+    def _set_pose(self, key, pose, t):
+        self.poses[key] = [p for p in self.poses.get(key, []) if p[0] < t] + [(t, pose)]
+
+    def face(self, character, to, angle, t):
+        """Turn someone. It is remembered as "angle", with degrees, or "at", with a Source they keep
+        looking at. Walking off, or being put somewhere, makes it "front" again, as at the start: they
+        hear the room the usual way round, and their voice is never turned away."""
+        key = self._someone(character)
+        if not to:
+            return self._set_facing(key, "angle", angle or 0.0, t)
+        source = self.find(to)
+        if source.character == key:
+            raise StageError(f"{self.spoken(key)} can't face themselves.")
+        self._set_facing(key, "at", source, t)
+
+    def _set_facing(self, key, how, value, t):
+        self.facing[key] = [f for f in self.facing.get(key, []) if f[0] < t] + [(t, how, value)]
 
     def _at_place(self, key, place, t):
         self.whereabouts[key] = [c for c in self.whereabouts.get(key, []) if c[0] < t] + [(t, place)]
@@ -363,17 +518,20 @@ class World:
             raise StageError(f"{character} isn't anywhere yet. Put them somewhere first, such as  "
                              f"[put: {character} at door]")
         start_place = self.place_of(key, t)
-        position, place, name = self._goal(key, to, options.angle, options.distance)
+        position, place, name, pose = self._goal(key, to, options.angle, options.distance, t)
         if self.places[start_place].group != self.places[place].group:
             raise StageError(f"{self.places[place].name} isn't connected to {self.places[start_place].name}, so "
                              f"{self.spoken(key)} can't walk there. Use put instead of move.")
         start = self.position_of(key, t)
-        points, places = [start], []
-        route = self._route(start_place, place)
+        points, places = [start], {}     # places: which point leads into which place
+        route = self._route(start_place, place, start, position)
+        inside = start_place
         for door_key, next_place in route:
-            points.append(self.door_point(door_key))
-            places.append(next_place)
-        points.append(position)
+            if not self.doors[door_key].changes[-1][1] and (self.built(inside) or self.built(next_place)):
+                self.notes.append((t, f"{self.spoken(key)} walks through {self.doors[door_key].name} while it is closed."))
+            points += self._walk_to(key, inside, points[-1], self.door_point(door_key), t)
+            places[len(points) - 1] = inside = next_place
+        points += self._walk_to(key, inside, points[-1], position, t)
         lengths = [math.dist(a, b) for a, b in zip(points, points[1:])]
         total = sum(lengths)
         steps = options.steps or max(2, min(40, round(total * STEPS_PER_UNIT)))
@@ -387,27 +545,54 @@ class World:
             walked += length
             when = t + seconds * (walked / total if total else 1.0)
             track.append((when, *points[i + 1]))
-            if i < len(places):
-                self._at_place(key, places[i], when)
+            if i + 1 in places:
+                self._at_place(key, places[i + 1], when)
         if not route and place != start_place:
             self._at_place(key, place, t + seconds / 2)
         self.tracks[key] = track
+        self._set_pose(key, "standing", t)
+        if pose != "standing":
+            self._set_pose(key, pose, t + seconds)
+        if key in self.facing and self.facing[key][-1][1] in ("angle", "at"):
+            self._set_facing(key, "front", None, t)
         floor = self.places[start_place].floor or self.places[place].floor
         return Walked(key, steps, pace, sound or self.feet.get(key) or floor, name)
 
-    def _route(self, start, end):
-        """The doors to go through, as [(door, place beyond)], or [] if there are none."""
-        seen, queue = {start}, [(start, [])]
+    def _walk_to(self, key, place, start, goal, t):
+        """The points to walk through inside one place, without the first."""
+        if not self.built(place):
+            return [goal]
+        people = [shapes.person(*p) for p in self._people(place, t, but=(key,)) if math.dist(p, goal) > shapes.BODY * 2]
+        things, walls = self._things(place), self._walls(place)
+        path = shapes.way_around(start, goal, things + people, walls) or shapes.way_around(start, goal, things, walls)
+        if path is None:
+            self.notes.append((t, f"{self.spoken(key)} has no clear way through {self.places[place].name}, so they "
+                               "walk straight through the furniture."))
+            return [goal]
+        return path[1:]
+
+    def _route(self, start, end, leaving=None, going=None, usable=None):
+        """The doors to go through, as [(door, place beyond)], or [] if there are none. It is the
+        shortest way between two points, if they are given. usable limits it to some doors."""
+        turn, queue = 0, [(0.0, 0, start, leaving, [])]
         while queue:
-            at, path = queue.pop(0)
-            if at == end:
+            far, _, at, point, path = heapq.heappop(queue)
+            if at is None or (at == end and (going is None or point is None)):
                 return path
+            if at == end:
+                turn += 1
+                heapq.heappush(queue, (far + math.dist(point, going), turn, None, None, path))
+                continue
             for key, door in self.doors.items():
-                if at in (door.place, door.to):
-                    other = door.to if at == door.place else door.place
-                    if other not in seen:
-                        seen.add(other)
-                        queue.append((other, path + [(key, other)]))
+                if at not in (door.place, door.to) or (usable is not None and key not in usable):
+                    continue
+                other = door.to if at == door.place else door.place
+                if other == start or any(other == place for _, place in path):
+                    continue
+                through = self.door_point(key)
+                turn += 1
+                heapq.heappush(queue, (far + (math.dist(point, through) if point else 1.0), turn, other, through,
+                                       path + [(key, other)]))
         return []
 
     def set_door(self, name, is_open, t):
@@ -436,6 +621,7 @@ class World:
         grid = np.arange(n) / RATE
         x, y, floor = np.zeros(n), np.zeros(n), np.zeros(n)
         place = np.full(n, -1)
+        turned, ears = np.zeros(n), np.full(n, shapes.EARS["standing"])
         self._ids = {name: i for i, name in enumerate(self.places)}
         cuts = []
         for i, (t, mode, value, close, where) in enumerate(self.listening):
@@ -450,11 +636,72 @@ class World:
                 px, py = self._track(value, grid[part])
                 x[part], y[part] = px, py
                 place[part] = self._place_ids(value, grid[part])
+                turned[part] = self._heading(value, grid)[part]
+                ears[part] = self._pose_heights(value, grid[part], shapes.EARS)
             floor[part] = close
         blend = int(CUT_SECONDS * RATE / 2)
         self._grid = grid
         self._x, self._y = _ease(x, cuts, blend), _ease(y, cuts, blend)
         self._floor, self._place = floor, place
+        self._turned = _turn_shortest(turned, cuts, blend, before=True)
+        self._ears = _ease(ears, cuts, blend)
+        self._hearer = [(t, value if mode == "follow" else None) for t, mode, value, _, _ in self.listening]
+
+    def _pose_heights(self, character, times, heights):
+        """How high someone's mouth or the top of their head is, easing as they sit down or get up."""
+        at, values = [], []
+        for t, pose in self.poses.get(character) or [(0.0, "standing")]:
+            if values:
+                at.append(t)
+                values.append(values[-1])
+            at.append(t + (POSE_SECONDS if values else 0))
+            values.append(heights[pose])
+        return np.interp(times, np.maximum.accumulate(at), values)
+
+    def _heading(self, character, times):
+        """Which way someone faces, in degrees from straight ahead."""
+        out = np.zeros(len(times))
+        changes = self.facing.get(character, [])
+        starts = [int(np.searchsorted(times, t - 1e-9)) for t, _, _ in changes] + [len(times)]
+        for i, (_, how, value) in enumerate(changes):
+            part = slice(starts[i], starts[i + 1])
+            if part.start >= part.stop or how == "front":
+                continue
+            before = out[part.start - 1] if part.start else 0.0
+            if how == "angle":
+                out[part] = value
+            else:
+                tx, ty = self._track(value.character, times[part]) if value.character else value.position
+                x, y = self._track(character, times[part])
+                dx, dy = tx - x, ty - y
+                # Right on top of something, there is no telling which way it is, so keep looking the same way.
+                good = np.nonzero(np.hypot(dx, dy) >= 0.1)[0]
+                last = np.searchsorted(good, np.arange(len(dx)), side="right") - 1
+                angles = np.append(np.degrees(np.arctan2(dx, dy))[good], before)
+                out[part] = np.where(last >= 0, angles[last], before)
+        return _turn_shortest(out, starts[:-1], int(TURN_SECONDS * RATE))
+
+    def back_turned(self, character, start, seconds):
+        """How much someone is speaking away from the listener, from 0 to 1, for a stretch of time.
+        It is 0 unless the script has said which way they face."""
+        key = character.lower()
+        times, index = self._stretch(start, seconds)
+        changes = self.facing.get(key)
+        if not changes:
+            return np.zeros(len(times))
+        told = _steps_at([(t, float(how in ("angle", "at"))) for t, how, _ in changes], times, 0.0)
+        told = np.array(told)
+        x, y = self._track(key, times)
+        dx, dy = self._x[index] - x, self._y[index] - y
+        away = np.abs((self._heading(key, self._grid)[index] - np.degrees(np.arctan2(dx, dy)) + 180) % 360 - 180)
+        return (np.clip((away - 70) / 90, 0, 1) * np.clip(np.hypot(dx, dy) / 0.3, 0, 1)
+                * _ease(told, list(np.nonzero(np.diff(told))[0] + 1), int(TURN_SECONDS * RATE)))
+
+    def _stretch(self, start, seconds):
+        """(times, their places in the grid) for a stretch of the film."""
+        first = max(0, int(start * RATE))
+        last = max(first + 2, int(math.ceil((start + seconds) * RATE)) + 1)
+        return np.arange(first, last) / RATE, np.minimum(np.arange(first, last), len(self._grid) - 1)
 
     def _track(self, character, times):
         keys = self.tracks[character]
@@ -470,10 +717,7 @@ class World:
 
         wall is 0 for clear and 1 for through a closed door. level is 0 when the source
         is somewhere that can't be heard at all from where the listener is."""
-        first = max(0, int(start * RATE))
-        last = max(first + 2, int(math.ceil((start + seconds) * RATE)) + 1)
-        index = np.minimum(np.arange(first, last), len(self._grid) - 1)
-        times = np.arange(first, last) / RATE
+        times, index = self._stretch(start, seconds)
         if source.character:
             sx, sy = self._track(source.character, times)
             places = self._place_ids(source.character, times)
@@ -482,17 +726,105 @@ class World:
             places = np.full(len(times), self._ids[source.place])
         dx, dy = sx - self._x[index], sy - self._y[index]
         away = np.hypot(dx, dy)
-        # Right at the listener's own position a direction means nothing, so it becomes straight ahead.
-        angle = np.degrees(np.unwrap(np.arctan2(dx, dy))) * np.clip(away / 0.3, 0, 1)
-        distance = np.maximum(away, np.maximum(self._floor[index], 0.1))
         wall, level = self._barriers(places, self._place[index], times)
+        if any(self.built(p) for p in self.places):
+            dx, dy, away = self._around_corners((sx, sy), places, index, times, dx, dy, away)
+            if (wall < 1).any():
+                wall = np.maximum(wall, self._in_the_way(source, (sx, sy), places, index, times))
+        # Right at the listener's own position a direction means nothing, so it becomes straight ahead.
+        angle = np.degrees(np.unwrap(np.arctan2(dx, dy)))
+        if self._turned[index].any():
+            angle = angle - self._turned[index]
+            angle = angle - 360 * np.round(angle[0] / 360)
+        angle = angle * np.clip(away / 0.3, 0, 1)
+        distance = np.maximum(away, np.maximum(self._floor[index], 0.1))
         return angle, distance, wall, level
+
+    def height(self, source, start, seconds, on_floor=False):
+        """How far up or down a source is heard, in degrees, for a stretch of time. None means level.
+        Only places with shapes have heights. on_floor is for footsteps."""
+        times, index = self._stretch(start, seconds)
+        if source.up is not None:
+            return np.full(len(times), float(source.up))
+        place = self.place_of(source.character, start) if source.character else source.place
+        if place is None or not self.built(place):
+            return None
+        if source.character:
+            x, y = self._track(source.character, times)
+            high = shapes.FLOOR if on_floor else self._pose_heights(source.character, times, shapes.EARS)
+        elif source.high is None:
+            return None
+        else:
+            (x, y), high = source.position, source.high
+        away = np.maximum(np.hypot(x - self._x[index], y - self._y[index]), np.maximum(self._floor[index], 0.4))
+        return np.degrees(np.arctan2(high - self._ears[index], away))
+
+    def width_heard(self, name, start):
+        """How many degrees across an object sounds from where the listener is, or None for a small one."""
+        source = self.find(name)
+        key = " ".join(name.lower().split())
+        if source.character or key not in self.places[source.place].things:
+            return None
+        thing = self.places[source.place].things[key]
+        away = float(self.heard(source, start, 0.02)[1][0])
+        size = 2 * math.degrees(math.atan2(max(thing.width, thing.depth) / 2, away))
+        return min(size, 60.0) if size >= 15 else None
+
+    def _around_corners(self, at, places, index, times, dx, dy, away):
+        """Between rooms with walls, sound comes by way of the doors."""
+        dx, dy, away = dx.copy(), dy.copy(), away.copy()
+        names = list(self.places)
+        ours_x, ours_y = self._x[index], self._y[index]
+        for begin, end, a, b, is_open in self._stretches(places, self._place[index], times):
+            if a == b or a < 0 or b < 0 or not (self.built(names[a]) or self.built(names[b])):
+                continue
+            here, there = (float(ours_x[begin]), float(ours_y[begin])), (float(at[0][begin]), float(at[1][begin]))
+            route = self._route(names[b], names[a], here, there, is_open) or self._route(names[b], names[a], here, there)
+            if route:
+                part = slice(begin, end)
+                dx[part], dy[part], away[part] = shapes.through_doors(
+                    (ours_x[part], ours_y[part]), (at[0][part], at[1][part]),
+                    [self.door_point(k) for k, _ in route], min(self.doors[k].width for k, _ in route))
+        return dx, dy, away
+
+    def _stretches(self, theirs, ours, times):
+        """(begin, end, their place, our place, the doors that are open) for each stretch with no change."""
+        states = [np.array(_steps_at(d.changes, times, d.changes[0][1])) for d in self.doors.values()]
+        rows = np.column_stack([theirs, ours] + states).astype(int)
+        changes = list(np.nonzero((np.diff(rows, axis=0) != 0).any(axis=1))[0] + 1)
+        for begin, end in zip([0] + changes, changes + [len(times)]):
+            a, b, *doors = rows[begin]
+            yield begin, end, a, b, {key for key, is_open in zip(self.doors, doors) if is_open}
+
+    def _in_the_way(self, source, at, places, index, times):
+        """How much furniture and people dull a sound in the same room, from 0 to 1."""
+        out = np.zeros(len(times))
+        names = list(self.places)
+        ours = self._place[index]
+        hearer = set(_steps_at(self._hearer, times, None))
+        for p in set(places[places == ours].tolist()):
+            if p < 0 or not self.built(names[p]):
+                continue
+            part = (places == p) & (ours == p)
+            t, where = times[part], index[part]
+            ears = self._ears[where]
+            if source.character:
+                high = self._pose_heights(source.character, t, shapes.EARS)
+            else:
+                high = ears if source.high is None else np.full(len(t), float(source.high))
+            people = []
+            for key in self.tracks:
+                here = self._place_ids(key, t) == p
+                if key != source.character and key not in hearer and here.any():
+                    x, y = self._track(key, t)
+                    people.append((np.where(here, x, 1e6), y, self._pose_heights(key, t, shapes.TOPS)))
+            out[part] = shapes.shade((at[0][part], at[1][part]), high, (self._x[where], self._y[where]), ears,
+                                     self._things(names[p]), people)
+        return out
 
     def inside(self, place, start, seconds):
         """1 while the listener is in a place, 0 while they aren't, easing between the two."""
-        first = max(0, int(start * RATE))
-        last = max(first + 2, int(math.ceil((start + seconds) * RATE)) + 1)
-        index = np.minimum(np.arange(first, last), len(self._grid) - 1)
+        _, index = self._stretch(start, seconds)
         values = (self._place[index] == self._ids[place]).astype(float)
         return _ease(values, list(np.nonzero(np.diff(values))[0] + 1), int(CUT_SECONDS * RATE))
 
@@ -501,12 +833,11 @@ class World:
         wall, level = np.zeros(n), np.ones(n)
         if (theirs == ours).all():
             return wall, level
-        states = [np.array(_steps_at(d.changes, times, d.changes[0][1])) for d in self.doors.values()]
-        rows = np.column_stack([theirs, ours] + states).astype(int)
-        changes = list(np.nonzero((np.diff(rows, axis=0) != 0).any(axis=1))[0] + 1)
+        changes = []
         names = list(self.places)
-        for begin, end in zip([0] + changes, changes + [n]):
-            a, b, *open_doors = rows[begin]
+        for begin, end, a, b, open_doors in self._stretches(theirs, ours, times):
+            if begin:
+                changes.append(begin)
             if a == b or a < 0 or b < 0:
                 continue
             if self.places[names[a]].group != self.places[names[b]].group:
@@ -516,21 +847,11 @@ class World:
         return (_ease(wall, changes, int(DOOR_SECONDS * RATE)), _ease(level, changes, int(CUT_SECONDS * RATE)))
 
     def _open_way(self, a, b, open_doors):
-        """True if sound gets from a to b without a closed door, or no doors join them at all."""
+        """True if sound gets from a to b without a closed door. With no doors between them at all,
+        it does unless one of them has walls."""
         if not self._route(a, b):
-            return True
-        seen, queue = {a}, [a]
-        while queue:
-            at = queue.pop()
-            if at == b:
-                return True
-            for door, is_open in zip(self.doors.values(), open_doors):
-                if is_open and at in (door.place, door.to):
-                    other = door.to if at == door.place else door.place
-                    if other not in seen:
-                        seen.add(other)
-                        queue.append(other)
-        return False
+            return self.places[a].walls is None and self.places[b].walls is None
+        return bool(self._route(a, b, usable=open_doors))
 
     # ---------- in words
 
@@ -556,14 +877,31 @@ class World:
         if self.tracks:
             out.append("")
             for key in self.tracks:
+                pose = _steps_at(self.poses.get(key) or [(0.0, "standing")], np.array([t]), "standing")[0]
+                how, value = self.facing[key][-1][1:] if key in self.facing else ("front", None)
+                looking = f", turned to angle {value:.0f}" if how == "angle" and value else ", facing " + (
+                    self.spoken(value.character) if value.character else self._called(value.position)) if how == "at" else ""
                 out.append(f"{self.spoken(key)}: {where(Source(character=key))}, in "
-                           f"{self.places[self.place_of(key, t)].name}.")
+                           f"{self.places[self.place_of(key, t)].name}" + ("" if pose == "standing" else f", {pose}")
+                           + looking + ".")
         else:
             out.append("Nobody has been put anywhere yet.")
         if playing:
             out.append("")
             out.append("Playing now: " + ", ".join(playing) + ".")
         spots = self.places[self.here].spots
+        things = self.places[self.here].things
+        if things:
+            out += ["", f"Objects in {self.places[self.here].name}:"]
+            kinds = {"solid": "", "seat": ", to sit on", "bed": ", to lie on"}
+            out += [f"{thing.name}: {where(Source(position=self._point(self.here, (thing.x, thing.y)), place=self.here))}, "
+                    f"{thing.width:g} wide, {thing.depth:g} deep, {thing.height:g} high{kinds[thing.kind]}."
+                    for thing in things.values()]
+        if self.places[self.here].walls:
+            left, right, back, front = self.places[self.here].walls
+            out += ["", f"Walls of {self.places[self.here].name}, from its middle: {-left:g} to the left, {right:g} to the "
+                    f"right, {front:g} ahead, {-back:g} behind."]
+        spots = {k: v for k, v in spots.items() if k not in things}
         if spots:
             out.append("")
             out.append(f"Spots in {self.places[self.here].name}:")
@@ -576,6 +914,14 @@ class World:
                 state = "open" if door.changes[-1][1] else "closed"
                 out.append(f"{door.name}, between {self.places[door.place].name} and {self.places[door.to].name}: {state}.")
         return out
+
+    def _called(self, position):
+        """The name of the spot or door at a position."""
+        for place in self.places:
+            for key, spot in self.places[place].spots.items():
+                if math.dist(self._point(place, spot), position) < 1e-6:
+                    return self.spoken(key)
+        return next((d.name for k, d in self.doors.items() if math.dist(self.door_point(k), position) < 1e-6), "something")
 
 
 def in_words(angle, distance):

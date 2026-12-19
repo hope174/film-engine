@@ -260,9 +260,19 @@ def _apply_cue(cue, world, t, playing=()):
         if not cue.defining:
             world.enter(key, t)
     elif cue.action == "spot":
-        world.add_spot(name, opts.angle, opts.distance, opts.up)
+        world.add_spot(name, opts.angle, opts.distance, opts.up, cue.sizes.get("height"))
+    elif cue.action == "walls":
+        world.add_walls(*(cue.sizes[side] for side in ("left", "right", "ahead", "back")))
+    elif cue.action == "object":
+        world.add_thing(name, opts.angle, opts.distance, words.get("kind", "solid"),
+                        *(cue.sizes.get(size) for size in ("width", "depth", "height", "turned")))
+    elif cue.action == "pose":
+        world.pose(name, words["pose"], t)
+    elif cue.action == "face":
+        world.face(name, words.get("to"), opts.angle, t)
     elif cue.action == "door":
-        world.add_door(name, words.get("to"), words.get("opens"), words.get("closes"), opts, words.get("state") == "open")
+        world.add_door(name, words.get("to"), words.get("opens"), words.get("closes"), opts, words.get("state") == "open",
+                       cue.sizes.get("width"))
     elif cue.action == "emitter":
         world.add_emitter(name, words.get("sound"), words.get("at"), opts, "always" in words)
     elif cue.action == "feet":
@@ -456,7 +466,7 @@ def _render(script, output_base, formats, say, placer, kind):
                 continue
             begin = t + event.options.delay
             result, details = _apply_cue(event, world, begin, running)
-            if event.action in ("place", "put", "listener", "follow"):
+            if event.action in ("place", "put", "listener", "follow", "pose", "face"):
                 log.append(f"{_fmt_time(begin)}  [{_cue_words(event)}]")
                 heard_at.clear()
             if result == "start":
@@ -534,7 +544,8 @@ def _render(script, output_base, formats, say, placer, kind):
         world.finish(total + 1)
         for p in placed:
             if p.source:
-                p.audio = _on_stage(p.audio, p.source, world, p.start, p.options, placer)
+                p.audio = _on_stage(p.audio, p.source, world, p.start, p.options, placer, p.kind)
+        notes += world.notes
     n = int(np.ceil(total * SAMPLE_RATE)) + 1
     mix = np.zeros((n, 2), dtype=np.float32)
     for p in placed:
@@ -554,8 +565,11 @@ def _render(script, output_base, formats, say, placer, kind):
         else:
             clip = audio.seamless_loop(item.audio, length)
         if item.source:
+            size, emitter = opts.size, world.emitters.get(item.channel)
+            if size is None and emitter:
+                size = world.width_heard(emitter.target, start)  # a big thing sounds big when you are close to it
             clip = placer.place(clip, *world.heard(item.source, start, audio.seconds(clip)),
-                                up=opts.up if opts.up is not None else item.source.up, size=opts.size)
+                                up=_up(opts, item.source, world, start, clip), size=size)
         elif item.fills:
             clip = _fill_place(clip, item.fills, world, start, placer)
         elif opts.movement is not None:  # moves across the whole time it plays
@@ -590,6 +604,10 @@ def _render(script, output_base, formats, say, placer, kind):
 
 
 def _cue_words(cue):
+    if cue.action == "pose":
+        return f"{cue.name} is {cue.words['pose']}"
+    if cue.action == "face":
+        return f"{cue.name} turns to {cue.words.get('to') or f'angle {cue.options.angle:.0f}'}"
     to = cue.words.get("to")
     where = f" at {to}" if to else "" if cue.options.angle is None and cue.options.distance is None else \
         f" at angle {cue.options.angle or 0:.0f}, distance {cue.options.distance or 1:g}"
@@ -644,9 +662,19 @@ def _fill_place(clip, place, world, start, placer):
     return clip * share + outside * (1 - share)
 
 
-def _on_stage(clip, source, world, start, opts, placer):
+def _up(opts, source, world, start, clip, on_floor=False):
+    """How high something is heard: what the script says, or what the shapes of the place make it."""
+    return opts.up if opts.up is not None else world.height(source, start, audio.seconds(clip), on_floor)
+
+
+def _on_stage(clip, source, world, start, opts, placer, kind):
+    if kind == "speech" and source.character:
+        turned = world.back_turned(source.character, start, audio.seconds(clip))
+        if turned.any():
+            share = effects.envelope(turned, len(clip))
+            clip = clip * (1 - share) + effects.turned_away(clip) * share
     clip = placer.place(clip, *world.heard(source, start, audio.seconds(clip)),
-                        up=opts.up if opts.up is not None else source.up, size=opts.size)
+                        up=_up(opts, source, world, start, clip, kind == "step"), size=opts.size)
     return audio.fade(clip, opts.fade_in, opts.fade_out or 0.0)
 
 

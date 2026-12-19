@@ -392,6 +392,7 @@ class Cue:
     line_number: int
     words: dict = field(default_factory=dict)
     defining: bool = False   # in a shared file, places are only described, not entered
+    sizes: dict = field(default_factory=dict)   # measurements, such as {"width": 0.9, "depth": 0.5}
 
 
 @dataclass
@@ -554,10 +555,10 @@ def source_problem(source, message, lines=None):
 
 def _only_describes(event, source):
     """A shared file sets things up. It can't make anything happen except inside its actions."""
-    if isinstance(event, Cue) and event.action in ("place", "spot", "door", "emitter", "feet", "avoid"):
+    if isinstance(event, Cue) and event.action in ("place", "walls", "object", "spot", "door", "emitter", "feet", "avoid"):
         event.defining = True
         return event
-    raise OptionError("A shared file can only describe things: the cast, places, spots, doors, emitters, feet, "
+    raise OptionError("A shared file can only describe things: the cast, places, walls, objects, spots, doors, emitters, feet, "
                       "values, avoid and actions. Put this inside an  [action: ...]  or in the script.")
 
 
@@ -704,17 +705,30 @@ def _parse_bracket(inner, number):
 
 # ---------------------------------------------------------------- the stage
 
-CUE = re.compile(r"^(place|spot|door|emitter|feet|put|move|start|listener|follow|open|close|avoid)\b\s*:?\s*(.*)$",
+CUE = re.compile(r"^(place|walls|object|pose|face|spot|door|emitter|feet|put|move|start|listener|follow|open|close|avoid)\b\s*:?\s*(.*)$",
                  re.IGNORECASE)
 CLAUSE = re.compile(r"^(to|at|from|near|sound|floor|opens|closes|with|use)\s+(?:the\s+)?(.+)$", re.IGNORECASE)
 # Which named parts each cue takes.
 CUE_WORDS = {
     "place": {"from", "near", "floor"}, "spot": set(), "door": {"to", "opens", "closes"},
     "emitter": {"sound", "at"}, "feet": set(), "put": {"at", "to"}, "move": {"to", "at", "with"},
+    "walls": set(), "object": set(), "pose": set(), "face": {"to", "at"},
     "start": set(), "listener": set(), "follow": set(), "open": set(), "close": set(), "avoid": {"use"},
 }
+# Measurements that go with each cue. ahead, back, left and right say how far from the middle of the place.
+ASIDE = ("left", "right", "ahead", "front", "back")
+MEASURE = re.compile(r"^(width|depth|height|turned|left|right|ahead|front|back)\s+([+-]?\d+(?:\.\d+)?)$")
+CUE_SIZES = {
+    "place": ASIDE, "spot": ASIDE + ("height",), "door": ASIDE + ("width",), "walls": ASIDE, "put": ASIDE, "move": ASIDE,
+    "object": ASIDE + ("width", "depth", "height", "turned"), "emitter": ASIDE,
+}
+POSES = {"stand": "standing", "standing": "standing", "sit": "sitting", "sitting": "sitting", "lie": "lying",
+         "lying": "lying", "lying down": "lying"}
+KINDS = {"seat": "seat", "chair": "seat", "bed": "bed", "solid": "solid"}
 CUE_EXAMPLES = {
-    "place": "[place: Kitchen]", "spot": "[spot: sink, angle -30, distance 0.9]",
+    "place": "[place: Kitchen]", "walls": "[walls: left 1.5, right 1.5, ahead 1.2, back 1.5]",
+    "object": "[object: table, right 0.5, back 0.8, width 0.9, depth 0.5, height 0.75]",
+    "pose": "[pose: Mara, sitting]", "face": "[face: Mara to Keeper]", "spot": "[spot: sink, angle -30, distance 0.9]",
     "door": "[door: front door, to porch, angle 35, distance 3]",
     "emitter": "[emitter: fridge, sound fridge-hum, angle -50, distance 1.4]", "feet": "[feet: Mara, Foot_Wood_BareWalk]",
     "put": "[put: Mara at sink]", "move": "[move: Mara to sink]", "start": "[start: fridge]",
@@ -726,23 +740,38 @@ CUE_EXAMPLES = {
 def _parse_cue(action, rest, number):
     example = CUE_EXAMPLES[action]
     parts = [p.strip() for p in rest.split(",")]
-    name, words, others, always = parts[0], {}, [], False
-    if action in ("put", "move", "listener", "start", "follow"):
+    if action == "walls":
+        parts.insert(0, "walls")
+    name, words, others, always, sizes = parts[0], {}, [], False, {}
+    if action in ("put", "move", "face", "listener", "start", "follow"):
         # "Mara to the sink" or "at sink"
         match = re.match(r"^(.*?)\s*\b(?:to|at)\s+(?:the\s+)?(.+)$", name, re.IGNORECASE)
-        if action in ("put", "move") and match and match.group(1):
+        if action in ("put", "move", "face") and match and match.group(1):
             name, words["to"] = match.group(1), match.group(2)
         elif action == "listener" and match and not match.group(1):
             name = match.group(2)
     if not name:
         raise OptionError(f"There is something missing here. It should look like  {example}")
-    if action in ("place", "spot", "door", "emitter") and (re.search(r"[{}=:()]|\band\b", name, re.IGNORECASE)):
+    if action in ("place", "object", "spot", "door", "emitter") and (re.search(r"[{}=:()]|\band\b", name, re.IGNORECASE)):
         raise OptionError(f'"{name}" can\'t be used as a name. Leave out the word "and" and any symbols.')
     if action == "feet":
         if len(parts) != 2 or not parts[1]:
             raise OptionError(f"Give the character and their set of footsteps, like  {example}")
         return Cue(action, name, Options(), number, {"set": parts[1]})
+    if action == "pose":
+        if len(parts) != 2 or parts[1].lower() not in POSES:
+            raise OptionError(f"Say whether they are standing, sitting or lying, like  {example}")
+        return Cue(action, name, Options(), number, {"pose": POSES[parts[1].lower()]})
     for part in parts[1:]:
+        measure = MEASURE.match(part.lower())
+        if measure and measure.group(1) in CUE_SIZES.get(action, ()):
+            sizes[measure.group(1)] = float(measure.group(2))
+            continue
+        if action == "object" and part.lower() in KINDS:
+            words["kind"] = KINDS[part.lower()]
+            continue
+        if action == "face" and part.lower() in ("ahead", "forward", "straight ahead"):
+            part = "angle 0"
         if action == "avoid":
             part = re.sub(r"\s+instead$", "", part, flags=re.IGNORECASE)
         match = CLAUSE.match(part)
@@ -754,7 +783,7 @@ def _parse_cue(action, rest, number):
             words[match.group(1).lower()] = match.group(2)
         elif part:
             others.append(part)
-    if "at" in words and action in ("put", "move"):
+    if "at" in words and action in ("put", "move", "face"):
         words["to"] = words.pop("at")
     options = parse_options(",".join(others)) if others else Options()
     if options.at:
@@ -763,8 +792,20 @@ def _parse_cue(action, rest, number):
         raise OptionError(f"This can't loop. It should look like  {example}")
     if "near" in words:
         words["from"] = words.pop("near")
+    if action == "walls":
+        sizes["ahead"] = sizes.get("ahead", sizes.pop("front", None))
+        if others or any(sizes.get(side) is None for side in ("left", "right", "ahead", "back")):
+            raise OptionError(f"Say how far away all four walls are, like  {example}")
+    elif any(side in sizes for side in ASIDE):
+        if options.angle is not None or options.distance is not None:
+            raise OptionError("Give either an angle and distance, or how far left, right, ahead and back. Not both.")
+        x = sizes.get("right", 0) - sizes.get("left", 0)
+        y = sizes.get("ahead", 0) + sizes.get("front", 0) - sizes.get("back", 0)
+        options.angle, options.distance = math.degrees(math.atan2(x, y)), math.hypot(x, y)
+    if action == "face" and "to" not in words and options.angle is None:
+        raise OptionError(f"Say what they face, like  {example}  or  [face: {name}, angle 90]  or  [face: {name}, ahead]")
     if action in ("put", "move") and "to" in words and (options.angle is not None or options.distance is not None):
         raise OptionError("Give either a spot or an angle and distance, not both.")
     if always:
         words["always"] = "yes"
-    return Cue(action, name, options, number, words)
+    return Cue(action, name, options, number, words, sizes=sizes)

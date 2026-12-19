@@ -207,6 +207,57 @@ Wrong:
     (There is no spot called snk. The engine will ask if you meant sink.)
 
 
+WALLS AND OBJECTS
+
+walls says how big a place is, and object puts something solid in it. People then walk around
+the furniture, sit on a seat and lie on a bed. Anything tall in the way makes a sound duller.
+left, right, ahead and back are how far from the middle of the place. They work for spots and doors too.
+Right:
+    [place: Kitchen]
+    [walls: left 1.5, right 1.5, ahead 1.2, back 1.6]
+    [object: table, right 0.5, back 0.7, width 0.9, depth 0.5, height 0.75]
+    [object: armchair, left 1, back 1, seat]
+    [object: couch, left 1, ahead 0.5, width 0.9, depth 0.4, turned 90, seat]
+    [spot: lamp, right 0.6, back 0.7]
+    [put: Mara at table]
+    [move: Mara to armchair]
+    [sound: click, at lamp]
+Right:
+    [place: Kitchen]
+    [walls: left 1.5, right 1.5, ahead 1.2, back 1.6]
+    [door: back door, to Garden, right 1.5]
+    (A door goes exactly in a wall.)
+Wrong:
+    [place: Kitchen]
+    [walls: left 1.5, right 1.5, ahead 1.2, back 1.6]
+    [object: table, right 3]
+    (The table would be outside the walls.)
+Wrong:
+    [place: Kitchen]
+    [walls: left 1.5, right 1.5]
+    (All four walls are needed.)
+
+
+TURNING, SITTING AND LYING DOWN
+
+face turns someone. If we are listening from them, everything turns around us, and if they face
+away from us their voice is softer. pose makes them stand, sit or lie down wherever they are.
+Right:
+    [place: Kitchen]
+    [put: Mara, distance 0.1]
+    [put: Keeper, right 1]
+    [follow: Mara]
+    [face: Mara to Keeper]
+    [face: Keeper, angle 90]
+    [face: Mara, ahead]
+    [pose: Mara, sitting]
+Wrong:
+    [place: Kitchen]
+    [put: Mara, distance 0.1]
+    [pose: Mara, dancing]
+    (It can be standing, sitting or lying.)
+
+
 PEOPLE WHO MOVE
 
 put places someone with no footsteps. move walks them there, and their voice goes with them.

@@ -96,7 +96,17 @@ class Dialogs(unittest.TestCase):
         def walk(d):
             d.to.SetValue("front door")
 
+        def new_object(d):
+            d.name.SetValue("shelf")
+            d.side.SetValue("-0.5")
+            d.kind.SetSelection(1)
+            d.on_kind(None)
+
         for dialog, change, expected in [
+            (a.ObjectDialog, new_object, "[object: shelf, right -0.5, ahead 1, width 0.35, depth 0.35, height 0.45, seat]"),
+            (a.TurnDialog, lambda d: d.choice.SetSelection(1), "[pose: Mara, sitting]"),
+            (a.TurnDialog, lambda d: d.choice.SetSelection(d.choice.FindString("Face front door")),
+             "[face: Mara to front door]"),
             (a.SpotDialog, new_spot, "[spot: table, angle 40, distance 1]"),
             (a.DoorDialog, new_door, "[door: office door, to Office, angle 0, distance 3, opens click]"),
             (a.EmitterDialog, new_emitter, "[emitter: hum, sound wind, at table, always on]"),
@@ -105,6 +115,7 @@ class Dialogs(unittest.TestCase):
             (a.ListenerDialog, lambda d: d.choice.SetSelection(1), "[follow: Mara]"),
             (a.DoDialog, action, "[do: tap, what = click, 3 times, nowait]"),
             (a.PlaceDialog, new_place, "[place: Garden, from Kitchen, angle 0, distance 2.5]"),
+            (a.WallsDialog, lambda d: None, "[walls: left 1.5, right 1.5, ahead 1.5, back 1.5]"),
         ]:
             with self.subTest(expected):
                 self.assertEqual(self.insert(dialog, change), expected)
