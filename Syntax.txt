@@ -120,6 +120,13 @@ Right:
     [sound: footsteps, move left to right, volume 70]
     [sound: footsteps, from the left]
     [sound: phone, length 3, fade out 1]
+Right:
+    [sound: knock, 3 times, every 1.2]
+    (Three knocks, each starting 1.2 seconds after the last.)
+    [sound: beep, loop, every 1.5]
+    [pause 4]
+    [stop beep]
+    (A beep every 1.5 seconds until it is stopped, such as an alarm.)
 Wrong:
     [sound knock]
     (There must be a colon after the word sound.)
@@ -308,6 +315,34 @@ Wrong:
     [spot: sink, angle -30, distance 0.9]
     [move: Mara to sink]
     (Nobody has said where Mara is yet. Use put first.)
+
+
+WALKING TOGETHER
+
+The first name leads. Each other person keeps their place beside them the whole way, with their own footsteps.
+They can be on the left, on the right, behind left, behind right, behind, or in front.
+Someone who walks turns the way they are going, so following them closely needs no face lines.
+while talking makes the walk last until the lines after it have been said.
+Right:
+    [place: Kitchen]
+    [spot: sink, angle -30, distance 0.9]
+    [put: Mara, angle 35, distance 2]
+    [put: Keeper, angle 45, distance 2]
+    [follow: Mara, closely]
+    [move: Mara to sink, Keeper on the left, while talking]
+    Mara: We can talk all the way there.
+    Keeper: And we arrive when we stop.
+Right:
+    [place: Kitchen]
+    [put: Mara, ahead 0.5]
+    [put: Keeper at Mara, angle -40, distance 0.75]
+    (Keeper is beside Mara, on her left, from the way she is facing.)
+Wrong:
+    [place: Kitchen]
+    [spot: sink, angle -30, distance 0.9]
+    [put: Mara, angle 35, distance 2]
+    [move: Mara to sink, Keeper on the left]
+    (Nobody has said where Keeper is yet. Use put first.)
 
 
 PEOPLE WHO DO THINGS
@@ -527,6 +562,10 @@ Right:
 Right:
     [avoid: gunshot, use thud instead]
     [avoid: door-slam*]
+Wrong:
+    [avoid: built-in sounds]
+    [sound: knock]
+    (There is no sound file called knock, so the engine's own built-in knock would play.)
 Wrong:
     [avoid: gunshot, use thud instead]
     [sound: gunshot]

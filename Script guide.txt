@@ -122,6 +122,18 @@ Other things you can add to a sound:
     fade in 1, fade out 2
     reverse        play it backwards
 
+A sound can play several times in a row, a set time apart. The script waits until the last one
+ends, unless you add nowait:
+    [sound: knock, 3 times, every 1.2]
+    [sound: egg-crack, times 6, every 3.5, nowait]
+every is the time from the start of one to the start of the next. Leave it out and each starts
+as the last one ends.
+
+For something that keeps going until it is stopped, such as an alarm that beeps, add loop and every.
+Each beep starts every 1.5 seconds, with quiet between, until the stop line:
+    [sound: alarm-beep, loop, every 1.5]
+    [stop alarm-beep]
+
 
 
 WALKING
@@ -183,6 +195,41 @@ follow goes wherever someone goes:
 Use the first when people walk about. Their voices then move with them, Mara's too.
 Closely keeps Mara in the middle and moves the room around her. Someone who walks beside her stays
 on the same side of her, so it can sound as if they never moved. It suits a scene where she keeps still.
+
+Someone who walks faces the way they are walking, turning at each corner and doorway on the way.
+So when we follow them closely, what they walk toward is in front and what they leave is behind,
+with no face lines needed. They keep facing that way after they arrive, until a face or put line.
+A face line straight after the move still wins, as it always has.
+
+WALKING TOGETHER
+
+Several people can walk somewhere together with one line. The first one leads, and each of the
+others keeps their own place beside them the whole way, through every doorway:
+    [move: Mara to front door, Keeper on the left]
+    [move: Mara to front door, Keeper on the right, Tom behind left]
+The places are on the left and on the right (beside them, a little ahead), behind left, behind right,
+behind, and in front. They are measured from the way the leader faces, so if we follow the leader
+closely, Keeper on the left is always heard on the left. Each person's own footsteps follow a moment
+after the leader's. Walls don't push anyone out of their place, so a narrow hallway sounds the same.
+The others need to have been put somewhere first. When they arrive, put each of them where they belong.
+
+A WALK THAT LASTS AS LONG AS THE TALKING
+
+Add while talking to a move, and the walk goes on until the lines after it are said, instead of
+arriving in the middle of the conversation:
+    [move: Mara to front door, Keeper on the left, while talking]
+    Mara: Did you lock the back?
+    Keeper: Twice.
+The walk counts the lines, pauses and sounds up to the next line that moves someone, puts someone,
+changes the place or starts a scene. It walks more slowly first, and takes more steps if it has to.
+while talking means nowait, so you don't need to write both.
+
+PUTTING SOMEONE BESIDE ANOTHER
+
+put with a person and an angle and distance puts someone beside them. The angle is measured from the
+way that person faces, so on their left stays on their left even when they have turned:
+    [put: Keeper at Mara, angle -40, distance 0.75]
+It works with a spot too, measured from the room.
 Ears tell left from right best. Someone in front of you on the right and someone behind you on the
 right sound much alike, so put the spots people walk between on different sides.
 
@@ -395,6 +442,11 @@ THINGS TO AVOID
 
     [avoid: door-slam, use door-close instead]
 After this, the check tells you if door-slam is used anywhere. It works for styles too, such as echo.
+
+A sound name with no file plays one of the engine's own built-in sounds, such as knock. To be told
+instead, so that only real sound files are ever used, write:
+    [avoid: built-in sounds]
+Without it, the check lists each built-in sound it would play under things worth checking.
 
 
 MUSIC AND BACKGROUND SOUNDS

@@ -95,6 +95,7 @@ class Walked:
     sound: str | None
     target: str
     floors: list | None = None      # the footsteps of each step, when the floor changes on the way
+    others: list = field(default_factory=list)   # people walking along with them: [(character, delay, their own steps or None)]
 
 
 def polar(angle, distance):
@@ -159,6 +160,7 @@ class World(Company):
         self.walks = []         # (character, when it starts, when it ends, where to), within one place
         self.notes = []         # [(time, words)], things worth telling the writer
         self.silenced = set()   # emitters the script has stopped by name
+        self.company = {}       # character -> [(from, until, leader, angle, distance)], walking along with someone
         self._groups = 0
         self._grid = None
 
@@ -470,7 +472,7 @@ class World(Company):
             return position, place, name, "lying" if under[0].kind == "bed" else "sitting"
         start = self.position_of(character, t) if character in self.tracks else self.places[place].origin
         people = self._people(place, t, but=(character,))
-        person = self.find(to).character if to else None
+        person = self.find(to).character if to and not name.startswith("beside ") else None
         if person and any(thing.holds(position, 0.1) for thing in things):
             position = shapes.beside(self.tracks[person][-1][1:], start, BESIDE, things, people, walls)
         elif under:
@@ -480,6 +482,20 @@ class World(Company):
         return position, place, name, "standing"
 
     def _target(self, character, to, angle, distance):
+        if to and (angle is not None or distance is not None):
+            # Beside someone or something: the angle is measured from the way that person faces.
+            source = self.find(to)
+            if source.character == character:
+                raise StageError(f"{self.spoken(character)} can't be put beside themselves.")
+            if source.character:
+                x, y = self.tracks[source.character][-1][1:]
+                changes = self.facing.get(source.character)
+                turned = changes[-1][2] if changes and changes[-1][1] == "angle" else 0.0
+                place = self.place_of(source.character)
+            else:
+                (x, y), turned, place = source.position, 0.0, source.place
+            dx, dy = polar((angle or 0.0) + turned, distance if distance is not None else BESIDE)
+            return (x + dx, y + dy), place, f"beside {to}"
         if to:
             source = self.find(to)
             if source.character is None:
@@ -568,8 +584,9 @@ class World(Company):
         if self.listening and self.listening[-1][1] != "fixed" and self.listening[-1][2] == key:
             self.here = self.defining = place
 
-    def move(self, character, to, options, sound, t):
-        """Walk someone somewhere. Returns a Walked; the time it takes is (steps - 1) * pace."""
+    def move(self, character, to, options, sound, t, company=None):
+        """Walk someone somewhere. Returns a Walked; the time it takes is (steps - 1) * pace. company is
+        [(name, angle, distance)], people who walk along with them, keeping that place beside them."""
         key = " ".join(character.lower().split())
         if key not in self.tracks:
             raise StageError(f"{character} isn't anywhere yet. Put them somewhere first, such as  "
@@ -613,8 +630,8 @@ class World(Company):
         self._set_pose(key, "standing", t)
         if pose != "standing":
             self._set_pose(key, pose, t + seconds)
-        if key in self.facing and self.facing[key][-1][1] in ("angle", "at"):
-            self._set_facing(key, "front", None, t)
+        # They face the way they walk, so whoever hears through their ears turns with them at every corner.
+        self._set_facing(key, "path", t, t)
         floor = self.places[start_place].floor or self.places[place].floor
         floors = None
         if not sound and key not in self.feet:
@@ -622,7 +639,39 @@ class World(Company):
             floors = [self.floor_at(self.place_of(key, w), self.position_of(key, w)) or floor for w in when]
             if len(set(floors)) == 1:
                 floor, floors = floors[0], None
-        return Walked(key, steps, pace, sound or self.feet.get(key) or floor, name, floors)
+        others = self._companions(key, company, t, t + seconds) if company else []
+        return Walked(key, steps, pace, sound or self.feet.get(key) or floor, name, floors, others)
+
+    def _companions(self, leader, company, start, end):
+        """Everyone walking along with leader keeps their own place beside them, from start to end."""
+        others = []
+        for i, (name, angle, distance) in enumerate(company):
+            key = self._someone(name)
+            if key == leader:
+                raise StageError(f"{self.spoken(key)} can't walk beside themselves.")
+            if key in [o[0] for o in others]:
+                raise StageError(f"{self.spoken(key)} is named twice in this walk.")
+            self._awake(key)
+            self.company[key] = [c for c in self.company.get(key, []) if c[1] < start] + [(start, end, leader, angle, distance)]
+            was = self.position_of(key, start)
+            fx, fy = self._formation(leader, np.array([end]), angle, distance)
+            self.tracks[key] = [k for k in self.tracks[key] if k[0] < start] + [(start, *was), (end, float(fx[0]), float(fy[0]))]
+            self.whereabouts[key] = [c for c in self.whereabouts[key] if c[0] <= start]
+            for when, place in [c for c in self.whereabouts[leader] if start < c[0] <= end]:
+                self._at_place(key, place, when)
+            if self.place_of(key, start) != self.place_of(leader, start) and not any(start < c[0] <= end for c in self.whereabouts[leader]):
+                self._at_place(key, self.place_of(leader, start), start)
+            self._set_pose(key, "standing", start)
+            self._set_facing(key, "with", leader, start)
+            others.append((key, 0.25 + 0.1 * i, self.feet.get(key)))
+        return others
+
+    def _formation(self, leader, times, angle, distance):
+        """Where someone walking beside leader is: at angle and distance from the way leader faces. Walls don't push
+        them out of their place, so they are heard on the same side the whole way, even in a narrow hallway."""
+        lx, ly = self._track(leader, times)
+        turned = np.radians(self._heading(leader, times) + angle)
+        return lx + distance * np.sin(turned), ly + distance * np.cos(turned)
 
     def _walk_to(self, key, place, start, goal, t):
         """The points to walk through inside one place, without the first."""
@@ -775,6 +824,10 @@ class World(Company):
             before = out[part.start - 1] if part.start else 0.0
             if how == "angle":
                 out[part] = value
+            elif how == "path":
+                out[part] = self._path_heading(character, times[part], value, before)
+            elif how == "with":
+                out[part] = self._heading(value, times[part])
             else:
                 tx, ty = self._track(value.character, times[part]) if value.character else value.position
                 x, y = self._track(character, times[part])
@@ -785,6 +838,24 @@ class World(Company):
                 angles = np.append(np.degrees(np.arctan2(dx, dy))[good], before)
                 out[part] = np.where(last >= 0, angles[last], before)
         return _turn_shortest(out, starts[:-1], int(TURN_SECONDS * RATE))
+
+    def _path_heading(self, character, times, since, before):
+        """The way someone faces while walking from since: along each stretch of the way, turning at the corners."""
+        keys = [k for k in self.tracks[character] if k[0] >= since - 1e-6]
+        at, vx, vy = [], [], []
+        for (a, x1, y1), (b, x2, y2) in zip(keys, keys[1:]):
+            far = math.hypot(x2 - x1, y2 - y1)
+            if far < 1e-6 or b <= a:
+                continue
+            edge = min(0.3, (b - a) / 2)
+            for when in (a + edge, b - edge):
+                if not at or when > at[-1]:
+                    at.append(when)
+                    vx.append((x2 - x1) / far)
+                    vy.append((y2 - y1) / far)
+        if not at:
+            return np.full(len(times), before)
+        return np.degrees(np.arctan2(np.interp(times, at, vx), np.interp(times, at, vy)))
 
     def back_turned(self, character, start, seconds):
         """How much someone is speaking away from the listener, from 0 to 1, for a stretch of time.
@@ -811,7 +882,18 @@ class World(Company):
     def _track(self, character, times):
         keys = self.tracks[character]
         at = [k[0] for k in keys]
-        return np.interp(times, at, [k[1] for k in keys]), np.interp(times, at, [k[2] for k in keys])
+        x, y = np.interp(times, at, [k[1] for k in keys]), np.interp(times, at, [k[2] for k in keys])
+        for start, end, leader, angle, distance in self.company.get(character, ()):
+            times = np.asarray(times, dtype=float)
+            during = (times >= start) & (times <= end)
+            if not during.any():
+                continue
+            fx, fy = self._formation(leader, times[during], angle, distance)
+            joined = np.clip((times[during] - start) / 0.6, 0, 1)   # falling in beside them
+            x, y = np.array(x, dtype=float), np.array(y, dtype=float)
+            x[during] = x[during] * (1 - joined) + fx * joined
+            y[during] = y[during] * (1 - joined) + fy * joined
+        return x, y
 
     def _place_ids(self, character, times):
         changes = self.whereabouts[character]

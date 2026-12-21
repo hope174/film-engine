@@ -132,7 +132,7 @@ MOVEMENTS = {
 # "rate -10%", "pitch +5hz", "pan -50", "angle 120", "distance 2",
 # and for walking: "from angle 40", "from distance 2.5", "steps 6", "pace 0.55"
 NUMBER_SETTINGS = re.compile(
-    r"^(fade in|fade out|from angle|from distance|delay|skip|length|volume|gain|rate|speed|pitch|pan|angle|distance|steps|pace|up|size|mph|every)\s*:?\s*"
+    r"^(fade in|fade out|from angle|from distance|delay|skip|length|volume|gain|rate|speed|pitch|pan|angle|distance|steps|pace|up|size|mph|every|times)\s*:?\s*"
     r"([+-]?\d+(?:\.\d+)?)\s*(%|hz|db|s|sec|secs|second|seconds)?$"
 )
 
@@ -158,7 +158,8 @@ class Options:
     up: float | None = None
     size: float | None = None    # degrees of the space around the listener that it fills
     mph: float | None = None     # how fast something goes past
-    every: float | None = None   # seconds for each time round, when circling
+    every: float | None = None   # seconds for each time round, when circling; or between the starts of a repeated sound
+    times: int | None = None     # how many times a sound plays, one after another
     distance: float | None = None
     movement: str | None = None
     loop: bool = False
@@ -267,7 +268,9 @@ def _apply_number(opts, match):
     elif name == "mph":
         opts.mph = max(1.0, min(600.0, value))
     elif name == "every":
-        opts.every = max(0.5, value)
+        opts.every = max(0.2, value)
+    elif name == "times":
+        opts.times = max(1, min(500, int(value)))
     elif name == "up":
         opts.up = max(-90.0, min(90.0, value))
     elif name == "from angle":
@@ -302,6 +305,10 @@ def parse_options(text):
         if match:
             _apply_number(opts, match)
             continue
+        match = re.match(r"^(\d+)\s+times?$", piece)   # "3 times" as well as "times 3"
+        if match:
+            opts.times = max(1, min(500, int(match.group(1))))
+            continue
         if _apply_word(opts, piece):
             continue
         # Allow several plain words in one piece, such as "slow whisper".
@@ -320,7 +327,7 @@ def parse_options(text):
 
 
 def _unknown_word_message(piece):
-    setting = re.match(r"^(fade in|fade out|from angle|from distance|delay|skip|length|volume|gain|rate|speed|pitch|pan|angle|distance|steps|pace|up|size|mph|every)\b", piece)
+    setting = re.match(r"^(fade in|fade out|from angle|from distance|delay|skip|length|volume|gain|rate|speed|pitch|pan|angle|distance|steps|pace|up|size|mph|every|times)\b", piece)
     if setting:
         return f'"{piece}" needs a number written in digits, like  {setting.group(1)} 2'
     words = difflib.get_close_matches(piece, all_option_words(), n=6, cutoff=0.6)
@@ -782,7 +789,14 @@ CUE_SIZES = {
     "place": ASIDE, "spot": ASIDE + ("height",), "door": ASIDE + ("width",), "walls": ASIDE, "put": ASIDE, "move": ASIDE,
     "object": ASIDE + ("width", "depth", "height", "turned"), "emitter": ASIDE, "area": ASIDE + ("width", "depth", "turned"),
 }
-POSES = {"stand": "standing", "standing": "standing", "sit": "sitting", "sitting": "sitting", "lie": "lying",
+# Walking together: [move: Mara to sofa, Keeper on the left]. Each companion keeps this angle and distance from
+# the one who leads, measured from the way the leader is facing.
+FORMATION = re.compile(r"^(?P<who>[^,]+?)\s+(?P<where>beside left|beside right|on (?:the|her|his|their) left|"
+                       r"on (?:the|her|his|their) right|behind left|behind right|behind|following|in front|ahead)$", re.IGNORECASE)
+FORMATIONS = {"left": (-40.0, 0.75), "right": (40.0, 0.75), "behind left": (-150.0, 1.2), "behind right": (150.0, 1.2),
+              "behind": (180.0, 1.2), "following": (180.0, 1.2), "in front": (0.0, 1.2), "ahead": (0.0, 1.2)}
+TALKING = ("while talking", "talking", "while they talk")
+POSES = {"stand":"standing", "standing": "standing", "sit": "sitting", "sitting": "sitting", "lie": "lying",
          "lying": "lying", "lying down": "lying"}
 KINDS = {"seat": "seat", "chair": "seat", "bed": "bed", "solid": "solid"}
 # What a person can do, in [Mara: pick up mug]. Each is a pattern and what it means, tried in this order.
@@ -901,6 +915,14 @@ def _parse_cue(action, rest, number):
         if action == "follow" and part.lower() in ("closely", "close", "through their ears"):
             words["closely"] = "yes"
             continue
+        if action == "move" and " ".join(part.lower().split()) in TALKING:
+            words["talking"] = "yes"
+            continue
+        formation = FORMATION.match(" ".join(part.split())) if action == "move" else None
+        if formation and not NUMBER_SETTINGS.match(part.lower()):
+            where = re.sub(r"^(?:beside|on (?:the|her|his|their)) ", "", formation.group("where").lower())
+            words.setdefault("company", []).append((formation.group("who"), *FORMATIONS[where]))
+            continue
         if action == "face" and part.lower() in ("ahead", "forward", "straight ahead"):
             part = "angle 0"
         if action == "avoid":
@@ -937,8 +959,10 @@ def _parse_cue(action, rest, number):
         options.angle, options.distance = math.degrees(math.atan2(x, y)), math.hypot(x, y)
     if action == "face" and "to" not in words and options.angle is None:
         raise OptionError(f"Say what they face, like  {example}  or  [face: {name}, angle 90]  or  [face: {name}, ahead]")
-    if action in ("put", "move") and "to" in words and (options.angle is not None or options.distance is not None):
+    if action == "move" and "to" in words and (options.angle is not None or options.distance is not None):
         raise OptionError("Give either a spot or an angle and distance, not both.")
+    if action == "move" and "talking" in words:
+        options.nowait = True   # the talking goes on while they walk
     if always:
         words["always"] = "yes"
     return Cue(action, name, options, number, words, sizes=sizes)

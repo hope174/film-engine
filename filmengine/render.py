@@ -1,6 +1,8 @@
 """Turns a parsed Script into finished audio files."""
 
+import dataclasses
 import difflib
+import math
 import json
 import random
 import re
@@ -30,6 +32,8 @@ NOT_IN_THE_ROOM = {"dry", "thought", "dream"}   # effects for what isn't really 
 ASLEEP_TOO = {"thought", "dream"}               # what can be heard from someone who is asleep
 WALK_STEPS = 6       # footsteps in a walk when the script doesn't say
 WALK_PACE = 0.55     # seconds between footsteps
+MAX_TALKING_PACE = 0.75   # the slowest pace for a walk that lasts as long as the talking; after that it takes more steps
+MAX_TALKING_STEPS = 150
 PART_TAIL = 1.0      # when only a part of a film is made, sounds may ring on this long after it
 
 
@@ -174,6 +178,9 @@ def write_lines_file(script, ids):
         + "\n".join(rows) + "\n", encoding="utf-8")
 
 
+BUILT_IN = "built-in sounds"   # [avoid: built-in sounds] makes a sound name with no file a mistake
+
+
 def _check(script, finder):
     problems = []
     resolved = {}
@@ -188,6 +195,7 @@ def _check(script, finder):
                 f"such as {name}01. A walk needs a set of single steps.")
 
     told = set()
+    builtins_noted = []
     for event, source in zip(script.events, script.sources):
         wanted, step_sets = [], []
         if isinstance(event, (Sound, StartChannel)):
@@ -205,12 +213,19 @@ def _check(script, finder):
                 finder.find(name)
             except FilmError as e:
                 messages.append(str(e))
+                continue
+            if finder.path_for(name) is None:   # no file, so the built-in sound of that name would play
+                words = (f'There is no sound file called "{name}", so the built-in sound {Path(name).stem} would play.')
+                if BUILT_IN in script.avoid:
+                    messages.append(words + " The script says to avoid built-in sounds. Use a sound file instead.")
+                elif (source.called_from, words) not in builtins_noted:
+                    builtins_noted.append((source.called_from, words))
         for message in messages:
             if (source.number, source.file_line, message) not in told:
                 told.add((source.number, source.file_line, message))
                 problems.append(source_problem(source, message))
     world, stage_problems = rehearse(script)
-    script.worth_checking = world.noticed
+    script.worth_checking = builtins_noted + world.noticed
     problems += stage_problems
     if problems:
         raise ScriptErrors(sorted(problems, key=lambda p: p.line_number))
@@ -315,7 +330,7 @@ def _apply_cue(cue, world, t, playing=()):
     elif cue.action == "put":
         world.put(name, words.get("to"), opts.angle, opts.distance, t)
     elif cue.action == "move":
-        return "walk", world.move(name, words.get("to"), opts, words.get("with"), t)
+        return "walk", world.move(name, words.get("to"), opts, words.get("with"), t, words.get("company"))
     elif cue.action == "listener":
         world.listen_from(name, t)
     elif cue.action == "follow":
@@ -491,8 +506,35 @@ def _render(script, output_base, formats, say, placer, kind, part=None):
         placed.append(Placed(begin, clip, "sound", sound, scene, source, opts, dry if reverbs else None))
         return audio.seconds(clip)
 
+    lengths = {}
+
+    def spoken_seconds(line):
+        if id(line) not in lengths:
+            lengths[id(line)] = audio.seconds(audio.load(recorded[id(line)] if id(line) in recorded else speech[requests[id(line)]]))
+        return lengths[id(line)]
+
+    def talk_after(index):
+        """How long the lines after a move go on for, up to the next thing that moves someone or changes the scene."""
+        total = 0.0
+        for later in script.events[index + 1:]:
+            if isinstance(later, Line):
+                opts = script.cast[later.speaker].options.combined_with(later.options)
+                if not opts.overlap:
+                    total += opts.delay + spoken_seconds(later) + script.gap
+            elif isinstance(later, Pause):
+                total += later.seconds
+            elif isinstance(later, Sound):
+                if not later.options.nowait:
+                    total += audio.seconds(audio.trim(finder.find(later.name), later.options.skip, later.options.length))
+            elif isinstance(later, Cue):
+                if later.action not in ("face", "follow", "listener", "pose", "feet", "reverb", "ears", "spot", "item"):
+                    break
+            elif isinstance(later, (Scene, SideStart)):
+                break
+        return max(0.0, total - script.gap)
+
     marks, scenes = [], []   # [(line number, time)] and [(time, name, line number)]
-    for event in script.events:
+    for index, event in enumerate(script.events):
         marks.append((source_of[id(event)].called_from, t))
         if isinstance(event, Line):
             member = script.cast[event.speaker]
@@ -526,10 +568,15 @@ def _render(script, output_base, formats, say, placer, kind, part=None):
             start = t + opts.delay
             if last_was_line and not opts.nowait:
                 start = max(0.0, start - script.gap / 2)  # a sound needs less gap than speech
-            placed.append(Placed(start, clip, "sound", event.name, scene, source, opts, dry if reverbs else None))
-            log.append(f"{_fmt_time(start)}  [sound: {event.name}]")
+            times = opts.times or 1
+            every = opts.every if opts.every and opts.movement != "circling" else audio.seconds(clip)
+            for i in range(times):
+                placed.append(Placed(start + i * every, clip, "sound", event.name, scene, source, opts, dry if reverbs else None))
+            ends = start + (times - 1) * every + audio.seconds(clip)
+            log.append(f"{_fmt_time(start)}  [sound: {event.name}" + (
+                f", {times} times, every {every:g} seconds, until {_fmt_time(ends)}]" if times > 1 else "]"))
             if not opts.nowait:
-                t = start + audio.seconds(clip)
+                t = ends
             last_was_line = False
         elif isinstance(event, Walk):
             opts = event.options
@@ -553,6 +600,8 @@ def _render(script, output_base, formats, say, placer, kind, part=None):
             if opts.reverse:
                 clip = clip[::-1]
             clip = effects.apply(clip, opts.effects)
+            if _gapped(opts) and audio.seconds(clip) < opts.every:   # [sound: beep, loop, every 1.5]: a beep each 1.5 seconds
+                clip = np.concatenate([clip, audio.silence(opts.every - audio.seconds(clip))])
             source = _where(event, world)
             if opts.movement is None and source is None:
                 clip = placer.put(clip, opts)
@@ -575,6 +624,12 @@ def _render(script, output_base, formats, say, placer, kind, part=None):
                     _apply_cue(event, world, since, running)
                 continue
             result, details = _apply_cue(event, world, begin, running)
+            if result == "walk" and "talking" in event.words:
+                needed = talk_after(index)
+                steps, pace = _long_enough(details.steps, details.pace, needed)
+                if steps != details.steps or pace != details.pace:
+                    longer = dataclasses.replace(event, options=dataclasses.replace(event.options, steps=steps, pace=pace))
+                    result, details = _apply_cue(longer, world, begin, running)
             if event.action in ("place", "put", "listener", "follow", "pose", "face"):
                 log.append(f"{_fmt_time(begin)}  [{_cue_words(event)}]")
                 heard_at.clear()
@@ -590,9 +645,16 @@ def _render(script, output_base, formats, say, placer, kind, part=None):
                 for when, clip in clips:
                     placed.append(Placed(when, clip, "step", details.sound, scene,
                                          stage.Source(character=details.character), event.options, clip if reverbs else None))
+                for i, (other, delay, own) in enumerate(details.others):
+                    along = stage.Walked(other, details.steps, details.pace, own or details.sound, details.target,
+                                         None if own else details.floors)
+                    for when, clip in _move_steps(event, along, finder, begin + delay, turn=f"{source_of[id(event)].turn}:{i}"):
+                        placed.append(Placed(when, clip, "step", along.sound, scene, stage.Source(character=other),
+                                             event.options, clip if reverbs else None))
                 end = begin + (details.steps - 1) * details.pace
                 name = world.spoken(details.character)
-                log.append(f"{_fmt_time(begin)}  [{name} walks to {details.target}, {details.steps} steps, "
+                along = "".join(f", with {world.spoken(o[0])}" for o in details.others)
+                log.append(f"{_fmt_time(begin)}  [{name} walks to {details.target}{along}, {details.steps} steps, "
                            f"until {_fmt_time(end)}]" + ("" if clips else "  (no footsteps: no floor or feet set)"))
                 if not event.options.nowait:
                     t = end + 0.2
@@ -692,8 +754,8 @@ def _render(script, output_base, formats, say, placer, kind, part=None):
         opts = item.options
         if not opts.loop:
             clip = item.audio[:length]
-        elif item.channel == "music":
-            clip = audio.loop_to(item.audio, length)  # blending would break the beat
+        elif item.channel == "music" or _gapped(opts):
+            clip = audio.loop_to(item.audio, length)  # blending would break the beat, or the gap between repeats
         else:
             clip = audio.seamless_loop(item.audio, length)
         if part:  # fade it and cut it down to what is heard before placing it, as placing is the slow part
@@ -750,6 +812,11 @@ def _render(script, output_base, formats, say, placer, kind, part=None):
     timeline_path.write_text(
         f"{script.title}\nLength {_fmt_time(total)}\n" + f"{kind}\n" + "\n" + "\n".join(log + check_lines) + "\n", encoding="utf-8")
     return list(dict.fromkeys(written)), total
+
+
+def _gapped(opts):
+    """A loop that repeats every so many seconds, with quiet between, rather than going round with no gap."""
+    return bool(opts.loop and opts.every and opts.movement is None)
 
 
 def _chapters(scenes):
@@ -897,6 +964,14 @@ def _answers(p, world, placer, share):
 
 
 _CHANNEL_NAMES = ("music", "ambience", "background")
+
+
+def _long_enough(steps, pace, needed):
+    """Steps and pace for a walk that lasts about needed seconds: a slower pace first, then more steps."""
+    if steps < 2 or needed <= (steps - 1) * pace + 0.1:
+        return steps, pace
+    slower = min(MAX_TALKING_PACE, needed / (steps - 1))
+    return min(MAX_TALKING_STEPS, max(steps, math.ceil(needed / slower) + 1)), round(slower, 3)
 
 
 def _move_steps(event, walked, finder, start, turn):

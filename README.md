@@ -77,6 +77,12 @@ example doesn't behave as labelled. Run it after any change to the script format
    `where` and F2 in the window.
    `[follow: X]` keeps the listener in the middle of X's room (`"with"`); `closely` puts them at X's ears (`"follow"`).
    `World.check_walks` notes walks that can't be told by ear, since left and right are heard far better than front and back.
+   A move sets the walker's facing to `"path"`, so `World._path_heading` turns them along each stretch of the route.
+   Companions in `[move: X to Y, Z on the left]` are kept in `World.company`: `World._track` puts them at `_formation`,
+   a fixed angle and distance from the leader's heading, and `render` lays out their own steps from `Walked.others`.
+   `while talking` makes `render` re-run the move with `_long_enough` steps and pace to cover `talk_after` the move.
+   `[put: Z at X, angle .., distance ..]` is measured from X's facing (`World._target`).
+   `[avoid: built-in sounds]` makes `render._check` refuse a sound name that has no file.
    `people.py` holds `Company`, the half of `World` that knows what people carry and whether they are awake. `[Mara: pick up mug]`
    is parsed by `script._parse_person`: walking, turning, sitting and doors become the ordinary cues, and the rest an `act` cue
    for `Company.act`, which raises `StageError` for what can't happen and adds to `World.notes` for what is only odd.
