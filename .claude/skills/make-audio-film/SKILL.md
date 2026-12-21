@@ -16,6 +16,7 @@ up in `Syntax.txt` only when `check` complains and its suggestion isn't enough.
 - Make: `cmd //c "filmengine\run.bat make <film-name>"` (never `--play` or `--ask-play`)
 - One scene: add `--scene <name or number>`. Always make the whole film before reporting.
 - Where everyone is after a script line: `cmd //c "filmengine\run.bat where <film-name> <line number>"`
+- Where everyone is heard at a moment of the made film, such as mid-walk: `where <film-name> --at 1:20`
 - Sounds: `cmd //c "filmengine\run.bat find-sound <description> <second description> ..."`. Send every missing
   sound in one search. `words` lists every option word. `voices-off` at the very end.
 - Python is not on PATH. Use `"$LOCALAPPDATA/Programs/Python/Python312/python.exe"`. Never run bare `python -`: it
@@ -33,6 +34,9 @@ up in `Syntax.txt` only when `check` complains and its suggestion isn't enough.
 6. Before making, go through the timing by hand: walks against the lines said during them, repeated sounds
    against the lines they must cover, music fades (a fade out ends at its stop line).
 7. Make once. Read the timeline (`output/<Title> - timeline.txt`) and its Mix check. Remake only for a real fault.
+   The Mix check now also lists doorway stops, walks too short for their talking, repeating sounds that stop before
+   a line about them, and counted sounds that don't match the count. Fix those unless they are on purpose (someone
+   waiting at a door to be let in is fine).
 8. Count any sounds that a line counts out loud. Run `voices-off`. Report the title, length and file path in
    plain words, plus which sounds are guesses.
 

@@ -83,6 +83,9 @@ example doesn't behave as labelled. Run it after any change to the script format
    `while talking` makes `render` re-run the move with `_long_enough` steps and pace to cover `talk_after` the move.
    `[put: Z at X, angle .., distance ..]` is measured from X's facing (`World._target`).
    `[avoid: built-in sounds]` makes `render._check` refuse a sound name that has no file.
+   `timing.py` adds to the Mix check: doorway stops (`walk_notes`), repeated sounds that stop before a line about them
+   (`runs`, `mention_notes`) and counted sounds (`count_notes`), from the moves, lines and sounds `_render` records.
+   A whole-film make saves `<Title> - positions.json` (`_save_positions`), which `where <film> --at 1:20` reads.
    `people.py` holds `Company`, the half of `World` that knows what people carry and whether they are awake. `[Mara: pick up mug]`
    is parsed by `script._parse_person`: walking, turning, sitting and doors become the ordinary cues, and the rest an `act` cue
    for `Company.act`, which raises `StageError` for what can't happen and adds to `World.notes` for what is only odd.

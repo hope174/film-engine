@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 from scipy.signal import butter, sosfiltfilt
 
-from . import audio, builtin_sounds, effects, local_voices, loudness, mixcheck, openal3d, pieces, stage, tts, voices
+from . import audio, builtin_sounds, effects, local_voices, loudness, mixcheck, openal3d, pieces, stage, timing, tts, voices
 from .audio import SAMPLE_RATE
 from .errors import FilmError, ScriptErrors, ScriptProblem
 from .paths import GAINS_FILE, SHARED_SOUNDS_DIR, SOUND_FOLDERS_FILE
@@ -533,6 +533,7 @@ def _render(script, output_base, formats, say, placer, kind, part=None):
                 break
         return max(0.0, total - script.gap)
 
+    moves, said = [], []     # for the timing checks: timing.Moved and timing.Said
     marks, scenes = [], []   # [(line number, time)] and [(time, name, line number)]
     for index, event in enumerate(script.events):
         marks.append((source_of[id(event)].called_from, t))
@@ -552,6 +553,7 @@ def _render(script, output_base, formats, say, placer, kind, part=None):
             _notice_jump(heard_at, notes, event.speaker, member.name, opts, source, start, scene)
             speech_spans.append((start, start + spoken_length))
             log.append(f"{_fmt_time(start)}  {ids[id(event)]}  {member.name}: {event.text}")
+            said.append(timing.Said(start, start + spoken_length, f"{ids[id(event)]} {member.name}", event.text, scene))
             last_line_start = start
             end = start + spoken_length + script.gap
             t = max(t, end) if opts.overlap or opts.nowait else end
@@ -624,12 +626,14 @@ def _render(script, output_base, formats, say, placer, kind, part=None):
                     _apply_cue(event, world, since, running)
                 continue
             result, details = _apply_cue(event, world, begin, running)
+            short = 0.0
             if result == "walk" and "talking" in event.words:
                 needed = talk_after(index)
                 steps, pace = _long_enough(details.steps, details.pace, needed)
                 if steps != details.steps or pace != details.pace:
                     longer = dataclasses.replace(event, options=dataclasses.replace(event.options, steps=steps, pace=pace))
                     result, details = _apply_cue(longer, world, begin, running)
+                short = max(0.0, needed - (details.steps - 1) * details.pace)
             if event.action in ("place", "put", "listener", "follow", "pose", "face"):
                 log.append(f"{_fmt_time(begin)}  [{_cue_words(event)}]")
                 heard_at.clear()
@@ -654,6 +658,8 @@ def _render(script, output_base, formats, say, placer, kind, part=None):
                 end = begin + (details.steps - 1) * details.pace
                 name = world.spoken(details.character)
                 along = "".join(f", with {world.spoken(o[0])}" for o in details.others)
+                moves.append(timing.Moved(name, begin, end, details.target,
+                                          " ".join(details.target.lower().split()) in world.doors, short))
                 log.append(f"{_fmt_time(begin)}  [{name} walks to {details.target}{along}, {details.steps} steps, "
                            f"until {_fmt_time(end)}]" + ("" if clips else "  (no footsteps: no floor or feet set)"))
                 if not event.options.nowait:
@@ -733,7 +739,11 @@ def _render(script, output_base, formats, say, placer, kind, part=None):
         placed += answers
         if not part:
             world.check_walks()
+            _save_positions(world, total, said, f"{output_base} - positions.json")
         notes += world.notes
+    sounds = [timing.Heard(p.start, p.start + audio.seconds(p.audio), p.label, p.scene) for p in placed if p.kind == "sound"]
+    loops = [timing.Heard(item.start, item.end, item.name, None) for item in finished if _gapped(item.options)]
+    notes += timing.walk_notes(moves) + timing.mention_notes(timing.runs(sounds, loops), said) + timing.count_notes(said, sounds)
     n = int(np.ceil((end - begin) * SAMPLE_RATE)) + 1
     mix = np.zeros((n, 2), dtype=np.float32)
     for p in placed:
@@ -812,6 +822,26 @@ def _render(script, output_base, formats, say, placer, kind, part=None):
     timeline_path.write_text(
         f"{script.title}\nLength {_fmt_time(total)}\n" + f"{kind}\n" + "\n" + "\n".join(log + check_lines) + "\n", encoding="utf-8")
     return list(dict.fromkeys(written)), total
+
+
+POSITION_STEP = 0.5   # seconds between the positions saved for  where <film> --at
+
+
+def _save_positions(world, total, said, path):
+    """Where everyone is heard from, every half second, so  where <film> --at 1:20  can say it without making the film."""
+    times = np.arange(0.0, total + POSITION_STEP, POSITION_STEP)
+    people = {}
+    for key in world.tracks:
+        angle, distance, wall, level = world.heard(stage.Source(character=key), 0.0, total + POSITION_STEP)
+        index = np.minimum((times * stage.RATE).astype(int), len(angle) - 1)
+        poses = stage._steps_at(world.poses.get(key) or [(0.0, "standing")], times, "standing")
+        people[world.spoken(key)] = [
+            [round((float(angle[i]) + 180) % 360 - 180, 1), round(float(distance[i]), 2), round(float(wall[i]), 2), round(float(level[i]), 2),
+             world.places[world.place_of(key, float(t))].name, pose] for i, t, pose in zip(index, times, poses)]
+    listening = [[t, mode, world.spoken(value) if mode != "fixed" else None, world.places[place].name if place else None]
+                 for t, mode, value, _, place in world.listening]
+    Path(path).write_text(json.dumps({"step": POSITION_STEP, "people": people, "listening": listening,
+                                      "said": [[s.start, s.end, s.label, s.text] for s in said]}), encoding="utf-8")
 
 
 def _gapped(opts):

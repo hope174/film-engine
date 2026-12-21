@@ -5,6 +5,7 @@
     python -m filmengine make <film> --lines 40 60      make only some lines of the script
     python -m filmengine check <film>       look for mistakes without making anything
     python -m filmengine where <film> [line]  say where everyone is after a line of the script
+    python -m filmengine where <film> --at 1:20  say where everyone is heard at a moment of the finished film
     python -m filmengine map <map>          describe a map in words, and look for mistakes in it
     python -m filmengine map <map> --from stove           what is around something
     python -m filmengine map <map> --from bed --to stove  the way from one thing to another
@@ -79,9 +80,12 @@ def cmd_check(args):
 
 
 def cmd_where(args):
-    from .films import describe_stage
+    from .films import describe_moment, describe_stage
 
-    print(describe_stage(find_script(args.film), args.line))
+    if args.at:
+        print(describe_moment(find_script(args.film), args.at))
+    else:
+        print(describe_stage(find_script(args.film), args.line))
 
 
 def cmd_map(args):
@@ -291,6 +295,7 @@ def main(argv=None):
     p = sub.add_parser("where", help="say where everyone is after a line of the script")
     p.add_argument("film")
     p.add_argument("line", nargs="?", type=int, help="the line number; leave it out for the end of the film")
+    p.add_argument("--at", help="a time in the finished film, such as 1:20, instead of a line")
     p.set_defaults(func=cmd_where)
 
     p = sub.add_parser("map", help="describe a map in words, and look for mistakes in it")

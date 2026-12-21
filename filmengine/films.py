@@ -101,6 +101,46 @@ def describe_stage(script_path, line_number=None):
     return "\n".join(world.describe(world.time, sorted(world.playing.values())))
 
 
+def describe_moment(script_path, when):
+    """Where everyone is heard from at a moment of the finished film, such as "1:20", from what the last make saved."""
+    import json
+    import re
+
+    from .render import safe_filename
+    from .script import parse_script
+    from .stage import in_words
+
+    match = re.fullmatch(r"\s*(?:(\d+):)?(\d+(?:\.\d+)?)\s*", when or "")
+    if not match:
+        raise FilmError(f'Give the time as minutes and seconds, such as 1:20, or as seconds, such as 80. "{when}" is not a time.')
+    t = int(match.group(1) or 0) * 60 + float(match.group(2))
+    script = parse_script(script_path)
+    saved = script_path.parent / "output" / f"{safe_filename(script.title)} - positions.json"
+    if not saved.is_file():
+        raise FilmError("Make the whole film first. Where everyone is at each moment is saved when it is made.")
+    data = json.loads(saved.read_text(encoding="utf-8"))
+    first = next(iter(data["people"].values()), [])
+    if t > len(first) * data["step"]:
+        raise FilmError(f"The film is only {len(first) * data['step'] / 60:.0f} minutes long.")
+    i = min(int(round(t / data["step"])), len(first) - 1)
+    minutes, seconds = divmod(t, 60)
+    out = [f"At {int(minutes)}:{seconds:04.1f}:"]
+    heard = [x for x in data["listening"] if x[0] <= t + 1e-6]
+    if heard:
+        _, mode, who, place = heard[-1]
+        out.append({"follow": f"We hear through {who}'s ears.", "with": f"We are in the middle of the room {who} is in."}.get(
+            mode, f"We listen from a fixed place in {place}."))
+    for line in data["said"]:
+        if line[0] <= t <= line[1]:
+            out.append(f"Being said: {line[2]}: {line[3]}")
+    for name, track in data["people"].items():
+        angle, distance, wall, level, place, pose = track[i]
+        where = "too far away to be heard" if level <= 0 else (
+            f"{in_words(angle, distance)} (angle {angle:.0f}, distance {distance:.1f})" + (", behind a closed door" if wall > 0.5 else ""))
+        out.append(f"{name}: {where}, in {place}" + ("" if pose == "standing" else f", {pose}") + ".")
+    return "\n".join(out)
+
+
 def describe_map(name, start=None, end=None):
     """A map in words: its rooms, what is around one thing in it, or the way from one thing to another."""
     from . import maps

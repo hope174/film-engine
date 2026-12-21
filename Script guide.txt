@@ -234,6 +234,9 @@ Ears tell left from right best. Someone in front of you on the right and someone
 right sound much alike, so put the spots people walk between on different sides.
 
 To hear a description of where everyone is at any line, press F2 in Film Maker.
+To hear where everyone is at a moment of the finished film, such as in the middle of a walk, write
+where, the film and --at with the time, such as  where cocoa --at 1:20.  It uses what the last
+make of the whole film saved, so make it first.
 
 
 ROOMS WITH SHAPES
@@ -511,6 +514,11 @@ At the end of every timeline is a mix check. It compares everything with the voi
     a sound so loud that the whole film had to be turned down for it;
     someone suddenly heard from somewhere else, when they never walked there;
     a song cut off before its end;
+    someone who stands still in a doorway for a few seconds and then walks on;
+    a walk told to last while talking that couldn't be made long enough;
+    a sound that repeats, such as an alarm, stopping before a line that still talks about it;
+    a line that counts something, such as three eggs, when the sound for it plays a different
+        number of times around then (a sound for a dozen counts as twelve);
     stretches of complete silence.
 "Nothing to worry about" means it found none of these. The check can't judge taste, so a sound
 it mentions may still be right on purpose, such as a slammed door.
