@@ -590,6 +590,17 @@ Right:
     Mara: Run!
     Keeper (overlap): Get down!
 
+To choose how quickly someone answers, add after and the seconds of quiet between the two people's words.
+Without it there is about one second. Add cut in to start before the other person has finished.
+Right:
+    Mara: Did you lock it?
+    Keeper (after 0.2): Of course.
+    Mara: Are you sure, because last time
+    Keeper (cut in 0.3): I locked it.
+Wrong:
+    [sound: knock, after 0.3]
+    (Only spoken lines can have after or cut in. A sound uses delay.)
+
 
 SCENES
 

@@ -132,7 +132,7 @@ MOVEMENTS = {
 # "rate -10%", "pitch +5hz", "pan -50", "angle 120", "distance 2",
 # and for walking: "from angle 40", "from distance 2.5", "steps 6", "pace 0.55"
 NUMBER_SETTINGS = re.compile(
-    r"^(fade in|fade out|from angle|from distance|delay|skip|length|volume|gain|rate|speed|pitch|pan|angle|distance|steps|pace|up|size|mph|every|times)\s*:?\s*"
+    r"^(fade in|fade out|from angle|from distance|delay|skip|length|volume|gain|rate|speed|pitch|pan|angle|distance|steps|pace|up|size|mph|every|times|after|cut in)\s*:?\s*"
     r"([+-]?\d+(?:\.\d+)?)\s*(%|hz|db|s|sec|secs|second|seconds)?$"
 )
 
@@ -171,6 +171,7 @@ class Options:
     fade_in: float = 0.0
     fade_out: float | None = None
     delay: float = 0.0
+    after: float | None = None   # a line: seconds of quiet between the words before it and its own; below 0 cuts in
     skip: float = 0.0
     length: float | None = None
     feeling: str | None = None
@@ -287,14 +288,18 @@ def _apply_number(opts, match):
         opts.fade_out = value
     elif name == "delay":
         opts.delay = value
+    elif name == "after":
+        opts.after = max(0.0, value)
+    elif name == "cut in":
+        opts.after = -max(0.0, value)
     elif name == "skip":
         opts.skip = value
     elif name == "length":
         opts.length = value
 
 
-def parse_options(text):
-    """Parse 'whisper, echo, volume 50' into Options. Raises OptionError."""
+def parse_options(text, spoken=False):
+    """Parse 'whisper, echo, volume 50' into Options. Raises OptionError. spoken: they are for a line someone says."""
     opts = Options()
     pieces = re.split(r",|;|\band\b", text.lower())
     for piece in pieces:
@@ -323,11 +328,13 @@ def parse_options(text):
             opts.at = match.group(1)
             continue
         raise OptionError(_unknown_word_message(piece))
+    if opts.after is not None and not spoken:
+        raise OptionError('"after" and "cut in" are only for a line someone says, like  Mara (after 0.3): Yes.')
     return opts
 
 
 def _unknown_word_message(piece):
-    setting = re.match(r"^(fade in|fade out|from angle|from distance|delay|skip|length|volume|gain|rate|speed|pitch|pan|angle|distance|steps|pace|up|size|mph|every|times)\b", piece)
+    setting = re.match(r"^(fade in|fade out|from angle|from distance|delay|skip|length|volume|gain|rate|speed|pitch|pan|angle|distance|steps|pace|up|size|mph|every|times|after|cut in)\b", piece)
     if setting:
         return f'"{piece}" needs a number written in digits, like  {setting.group(1)} 2'
     words = difflib.get_close_matches(piece, all_option_words(), n=6, cutoff=0.6)
@@ -537,7 +544,7 @@ def parse_script(path):
                     raise OptionError(f"{name} has nothing to say on this line. Put the words after the colon.")
                 if source.file and source.called_from == number:
                     raise OptionError("A shared file can't have spoken lines, except inside an  [action: ...]")
-                options = parse_options(mods) if mods else Options()
+                options = parse_options(mods, spoken=True) if mods else Options()
                 last_line = Line(key, words, options, number)
                 script.events.append(last_line)
                 continue

@@ -249,7 +249,7 @@ def cmd_words(args):
         ("Journey settings", ["mph 40 (past ...)", "every 6 (circling)"]),
         ("Movements", MOVEMENTS),
         ("Sound and music options", sorted(FLAGS | {"no duck"})),
-        ("Settings with a number", ["fade in 2", "fade out 2", "delay 1.5", "skip 2", "length 3",
+        ("Settings with a number", ["fade in 2", "fade out 2", "delay 1.5", "after 0.3", "cut in 0.3", "skip 2", "length 3",
                                     "volume 50", "volume -6 db", "gain -6", "rate -10%", "pitch +5hz",
                                     "pan -50", "angle 120", "distance 3"]),
         ("Walk settings (only in [walk: ...])", ["from angle 40", "from distance 2.5", "steps 6", "pace 0.55"]),

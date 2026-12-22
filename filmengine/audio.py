@@ -161,6 +161,13 @@ def fade(audio, fade_in=0.0, fade_out=0.0):
     return audio
 
 
+def words_in(audio):
+    """When the words of a spoken line begin and end, in seconds. Recorded voices have quiet at both ends."""
+    level = np.abs(audio) if audio.ndim == 1 else np.abs(audio).max(axis=1)
+    loud = np.flatnonzero(level > 0.02 * level.max()) if len(level) else []
+    return (loud[0] / SAMPLE_RATE, (loud[-1] + 1) / SAMPLE_RATE) if len(loud) else (0.0, seconds(audio))
+
+
 def trim(audio, skip=0.0, length=None):
     start = int(skip * SAMPLE_RATE)
     audio = audio[start:]

@@ -60,6 +60,8 @@ Mara: Plain line.
 Mara (soft, quiet): A styled line. Styles go before the colon, never after it.
 Keeper (loud, volume 50): Volume is a percentage.
 Mara (overlap): Starts with the line before.
+Mara (after 0.2): A quick answer: seconds of quiet between the words before and these. Usually about 1.
+Mara (cut in 0.3): Starts before the other person has finished.
 [pause 2]
 ```
 

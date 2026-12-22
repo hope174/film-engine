@@ -513,6 +513,7 @@ def _render(script, output_base, formats, say, placer, kind, part=None, plan=Fal
     t = 0.0
     last_line_start = 0.0
     last_was_line = False
+    last_words = (0.0, 0.0)   # when the words of the last line ended, and what t was after it
     scene = ""
     world = World()
     clocks = []       # the times to go back to when an action that runs by itself ends
@@ -551,14 +552,18 @@ def _render(script, output_base, formats, say, placer, kind, part=None, plan=Fal
 
     def talk_after(index):
         """How long the lines after a move go on for, up to the next thing that moves someone or changes the scene."""
-        total = 0.0
+        total = quiet = 0.0   # quiet: how long after the last words the next line would normally begin
         for later in script.events[index + 1:]:
             if isinstance(later, Line):
                 opts = script.cast[later.speaker].options.combined_with(later.options)
                 if not opts.overlap:
                     total += opts.delay + spoken_seconds(later) + script.gap
+                    if opts.after is not None:
+                        total += opts.after - audio.words_in(spoken(later))[0] - quiet
+                    quiet = spoken_seconds(later) - audio.words_in(spoken(later))[1] + script.gap
             elif isinstance(later, Pause):
                 total += later.seconds
+                quiet = 0.0
             elif isinstance(later, Sound):
                 if not later.options.nowait:
                     total += audio.seconds(audio.trim(finder.find(later.name), later.options.skip, later.options.length))
@@ -578,7 +583,12 @@ def _render(script, output_base, formats, say, placer, kind, part=None, plan=Fal
             opts = member.options.combined_with(event.options)
             clip = spoken(event)
             spoken_length = audio.seconds(clip)
-            start = (last_line_start if opts.overlap else t) + opts.delay
+            if opts.after is None:
+                start = (last_line_start if opts.overlap else t) + opts.delay
+            else:
+                # From the words before it, or from whatever came between, such as a pause.
+                since = last_words[0] if t == last_words[1] else t
+                start = max(last_line_start, since + opts.after - audio.words_in(clip)[0]) + opts.delay
             source = _where(event, world, start)
             dry = _raw(clip, opts)
             clip = _side(dry, opts, placer, source)
@@ -589,7 +599,8 @@ def _render(script, output_base, formats, say, placer, kind, part=None, plan=Fal
             said.append(timing.Said(start, start + spoken_length, f"{ids[id(event)]} {member.name}", event.text, scene))
             last_line_start = start
             end = start + spoken_length + script.gap
-            t = max(t, end) if opts.overlap or opts.nowait else end
+            t = max(t, end) if opts.overlap or opts.nowait or opts.after is not None else end
+            last_words = (max(last_words[0], start + audio.words_in(clip)[1]), t)
             last_was_line = True
         elif isinstance(event, Sound):
             opts = event.options
