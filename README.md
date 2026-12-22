@@ -85,6 +85,10 @@ example doesn't behave as labelled. Run it after any change to the script format
    `[avoid: built-in sounds]` makes `render._check` refuse a sound name that has no file.
    `timing.py` adds to the Mix check: doorway stops (`walk_notes`), repeated sounds that stop before a line about them
    (`runs`, `mention_notes`) and counted sounds (`count_notes`), from the moves, lines and sounds `_render` records.
+   `carried_notes` finds a sound that goes along with someone who walks off, and `jump_notes` someone who is somewhere new
+   without walking, or a change of listener during a line.
+   `render.foresee` is `_render` with `plan=True`: it lays out the film without speaking, mixing or saving, with `_stand_in`
+   noise of about the right length and loudness for lines not spoken yet. `check` passes on what it finds as `Script.foreseen`.
    A whole-film make saves `<Title> - positions.json` (`_save_positions`), which `where <film> --at 1:20` reads.
    `people.py` holds `Company`, the half of `World` that knows what people carry and whether they are awake. `[Mara: pick up mug]`
    is parsed by `script._parse_person`: walking, turning, sitting and doors become the ordinary cues, and the rest an `act` cue

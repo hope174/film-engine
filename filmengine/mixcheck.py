@@ -56,6 +56,20 @@ def _held_moments(gain):
     return [(group[gain[group].argmin()] / 1000, -20 * np.log10(gain[group].min())) for group in groups]
 
 
+def loudness_notes(speech, sounds, voice):
+    """Lines and one-off sounds that are too loud or too quiet beside the voices, as (time, words).
+    speech and sounds: lists of (start, level in dB, label)."""
+    notes = [(start, f"{label} is {_db(lv - voice)} quieter than the other lines. Check it can still be heard.")
+             for start, lv, label in speech if lv - voice <= -12]
+    for start, lv, label in sounds:
+        diff = lv - voice
+        if diff >= SOUND_TOO_LOUD:
+            notes.append((start, f"[sound: {label}] is {_db(diff)} louder than the voices."))
+        elif diff <= SOUND_TOO_QUIET:
+            notes.append((start, f"[sound: {label}] is {_db(diff)} quieter than the voices, and may be too quiet to hear."))
+    return notes
+
+
 def report(speech, sounds, beds, mix, held_down, film_end, ending, notes=()):
     """speech and sounds: lists of (start, clip, label, scene). beds: (start, clip, label, kind, ducked).
     mix is the finished film; held_down is the limiter's gain for each ms.
@@ -79,22 +93,11 @@ def report(speech, sounds, beds, mix, held_down, film_end, ending, notes=()):
             way = "louder" if diff > 0 else "quieter"
             out.append(f"The voices in the scene {scene or 'at the start'} are about {_db(diff)} {way} "
                        f"than in the rest of the film.")
-    quiet_lines = [(lv - voice, start, label) for lv, start, label, _ in speech_levels if lv - voice <= -12]
-    for diff, start, label in quiet_lines:
+    # Single lines, then one-off sounds.
+    for start, words in loudness_notes([(start, lv, label) for lv, start, label, _ in speech_levels],
+                                       [(start, level(clip), label) for start, clip, label, _ in sounds], voice):
         worries += 1
-        out.append(f"{_fmt_time(start)}  {label} is {_db(diff)} quieter than the other lines. "
-                   f"Check it can still be heard.")
-
-    # One-off sounds.
-    for start, clip, label, _ in sounds:
-        diff = level(clip) - voice
-        if diff >= SOUND_TOO_LOUD:
-            worries += 1
-            out.append(f"{_fmt_time(start)}  [sound: {label}] is {_db(diff)} louder than the voices.")
-        elif diff <= SOUND_TOO_QUIET:
-            worries += 1
-            out.append(f"{_fmt_time(start)}  [sound: {label}] is {_db(diff)} quieter than the voices, "
-                       f"and may be too quiet to hear.")
+        out.append(f"{_fmt_time(start)}  {words}")
 
     # Ambience, background and music, before they dip under speech.
     for start, clip, label, kind, ducked in beds:

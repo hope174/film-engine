@@ -33,6 +33,9 @@ up in `Syntax.txt` only when `check` complains and its suggestion isn't enough.
 5. Check until clean. Read the "worth checking" notes it lists.
 6. Before making, go through the timing by hand: walks against the lines said during them, repeated sounds
    against the lines they must cover, music fades (a fade out ends at its stop line).
+   The check does most of this: under "Likely in the finished film" it lists sounds and lines too quiet or too loud, drawn
+   out walks, jumps, and sounds that go along with someone who walks off. Fix those first. Times are close, not exact,
+   until the lines have been spoken.
 7. Make once. Read the timeline (`output/<Title> - timeline.txt`) and its Mix check. Remake only for a real fault.
    The Mix check now also lists doorway stops, walks too short for their talking, repeating sounds that stop before
    a line about them, and counted sounds that don't match the count. Fix those unless they are on purpose (someone

@@ -395,6 +395,30 @@ def render(script, output_base, formats, say=print, part=None):
     return made
 
 
+# Edge voices, measured: how long a line takes, and how loud it is before it is placed. Only for foreseeing a film.
+SPOKEN_START, SPOKEN_LETTER, SPOKEN_STOP = 0.8, 0.04, 0.21   # seconds: for the line, each letter, and each , . ? or !
+SPOKEN_LEVEL = -14.0                                         # dB, as mixcheck.level measures it
+
+
+def foresee(script):
+    """Lay out the film without speaking a word or saving anything, to find problems before it is made. Lines not
+    spoken yet get a stand-in of about the right length. Returns [(about when, words)]. Raises ScriptErrors, as check does."""
+    return placed_in_3d(lambda placer: _render(script, None, (), lambda message: None, placer, "", plan=True), lambda why: None)
+
+
+def _stand_in(seconds):
+    """Noise as loud as a voice, for a line that hasn't been spoken."""
+    noise = np.random.default_rng(1).normal(0, 10 ** (SPOKEN_LEVEL / 20), int(seconds * SAMPLE_RATE))
+    return np.repeat(noise[:, None], 2, axis=1).astype(np.float32)
+
+
+def _goes_quiet(clip):
+    """Seconds into a clip after which it is too quiet to notice."""
+    levels = mixcheck._block_levels(clip)
+    loud = np.nonzero(levels > levels.max() - 30)[0]
+    return (loud[-1] + 1) / 20 if len(loud) else 0.0
+
+
 def _which_part(part, script, marks, scenes, total):
     """(begin, end, a name for the file) of a Part. marks is [(line number, time)], scenes [(time, name, line number)]."""
     if part.lines:
@@ -440,12 +464,13 @@ def _gains(path, gain=None):
         pass
 
 
-def _render(script, output_base, formats, say, placer, kind, part=None):
+def _render(script, output_base, formats, say, placer, kind, part=None, plan=False):
     film_dir = script.path.parent
     finder = SoundFinder(film_dir)
     cast_voices = _check(script, finder)
     ids = line_ids(script)
-    write_lines_file(script, ids)
+    if not plan:
+        write_lines_file(script, ids)
 
     # 1. Speak every line (cached lines are reused, recorded takes replace generated ones).
     requests = {}
@@ -463,10 +488,21 @@ def _render(script, output_base, formats, say, placer, kind, part=None):
     if recorded:
         say(f"Using {len(recorded)} recorded lines from the voice folder.")
     unique = set(requests.values())
-    new = sum(not tts.cache_path(r[1], r[0], *r[2:]).exists() for r in unique)
-    say(f"Getting voices for {new} new lines. {len(unique) - new} lines are saved from last time.")
-    speech = tts.synthesize(list(requests.values()), progress=lambda done, total: say(
-        f"  spoken {done} of {total}") if done % 5 == 0 or done == total else None, warn=say)
+    saved = {r: path for r in unique if (path := tts.cache_path(r[1], r[0], *r[2:])).exists()}
+    if plan:
+        speech = saved
+    else:
+        say(f"Getting voices for {len(unique) - len(saved)} new lines. {len(saved)} lines are saved from last time.")
+        speech = tts.synthesize(list(requests.values()), progress=lambda done, total: say(
+            f"  spoken {done} of {total}") if done % 5 == 0 or done == total else None, warn=say)
+
+    def spoken(line):
+        path = recorded.get(id(line)) or speech.get(requests[id(line)])
+        if path:
+            return audio.load(path)
+        text, _, rate, _, _ = requests[id(line)]
+        stops = sum(text.count(mark) for mark in ",.?!")
+        return _stand_in((SPOKEN_START + SPOKEN_LETTER * len(text) + SPOKEN_STOP * stops) / max(0.3, 1 + rate / 100))
 
     # 2. Lay everything out on a timeline.
     placed = []
@@ -510,7 +546,7 @@ def _render(script, output_base, formats, say, placer, kind, part=None):
 
     def spoken_seconds(line):
         if id(line) not in lengths:
-            lengths[id(line)] = audio.seconds(audio.load(recorded[id(line)] if id(line) in recorded else speech[requests[id(line)]]))
+            lengths[id(line)] = audio.seconds(spoken(line))
         return lengths[id(line)]
 
     def talk_after(index):
@@ -540,10 +576,7 @@ def _render(script, output_base, formats, say, placer, kind, part=None):
         if isinstance(event, Line):
             member = script.cast[event.speaker]
             opts = member.options.combined_with(event.options)
-            if id(event) in recorded:
-                clip = audio.load(recorded[id(event)])
-            else:
-                clip = audio.load(speech[requests[id(event)]])
+            clip = spoken(event)
             spoken_length = audio.seconds(clip)
             start = (last_line_start if opts.overlap else t) + opts.delay
             source = _where(event, world, start)
@@ -626,11 +659,12 @@ def _render(script, output_base, formats, say, placer, kind, part=None):
                     _apply_cue(event, world, since, running)
                 continue
             result, details = _apply_cue(event, world, begin, running)
-            short = 0.0
+            short, stretch = 0.0, 1.0
             if result == "walk" and "talking" in event.words:
                 needed = talk_after(index)
                 steps, pace = _long_enough(details.steps, details.pace, needed)
                 if steps != details.steps or pace != details.pace:
+                    stretch = (steps - 1) * pace / max(0.1, (details.steps - 1) * details.pace)
                     longer = dataclasses.replace(event, options=dataclasses.replace(event.options, steps=steps, pace=pace))
                     result, details = _apply_cue(longer, world, begin, running)
                 short = max(0.0, needed - (details.steps - 1) * details.pace)
@@ -659,7 +693,7 @@ def _render(script, output_base, formats, say, placer, kind, part=None):
                 name = world.spoken(details.character)
                 along = "".join(f", with {world.spoken(o[0])}" for o in details.others)
                 moves.append(timing.Moved(name, begin, end, details.target,
-                                          " ".join(details.target.lower().split()) in world.doors, short))
+                                          " ".join(details.target.lower().split()) in world.doors, short, stretch))
                 log.append(f"{_fmt_time(begin)}  [{name} walks to {details.target}{along}, {details.steps} steps, "
                            f"until {_fmt_time(end)}]" + ("" if clips else "  (no footsteps: no floor or feet set)"))
                 if not event.options.nowait:
@@ -726,9 +760,12 @@ def _render(script, output_base, formats, say, placer, kind, part=None):
         end = min(total, until + PART_TAIL)
         placed = [p for p in placed if p.start < until and p.start + audio.seconds(p.audio) > begin]
         say(f"Making only {name}.")
+    if plan:
+        return _foreseen(placed, world, total, placer, wear_at, notes, moves, said, finished, scenes)
     say("Mixing...")
     if world.here:
         world.finish(total + 1)
+        notes += _stage_notes(world, total, placed, moves, said, scenes)
         answers = []
         for p in placed:
             wear_at(p.start)
@@ -741,9 +778,7 @@ def _render(script, output_base, formats, say, placer, kind, part=None):
             world.check_walks()
             _save_positions(world, total, said, f"{output_base} - positions.json")
         notes += world.notes
-    sounds = [timing.Heard(p.start, p.start + audio.seconds(p.audio), p.label, p.scene) for p in placed if p.kind == "sound"]
-    loops = [timing.Heard(item.start, item.end, item.name, None) for item in finished if _gapped(item.options)]
-    notes += timing.walk_notes(moves) + timing.mention_notes(timing.runs(sounds, loops), said) + timing.count_notes(said, sounds)
+    notes += _timing_notes(placed, finished, moves, said)
     n = int(np.ceil((end - begin) * SAMPLE_RATE)) + 1
     mix = np.zeros((n, 2), dtype=np.float32)
     for p in placed:
@@ -822,6 +857,45 @@ def _render(script, output_base, formats, say, placer, kind, part=None):
     timeline_path.write_text(
         f"{script.title}\nLength {_fmt_time(total)}\n" + f"{kind}\n" + "\n" + "\n".join(log + check_lines) + "\n", encoding="utf-8")
     return list(dict.fromkeys(written)), total
+
+
+def _timing_notes(placed, finished, moves, said):
+    sounds = [timing.Heard(p.start, p.start + audio.seconds(p.audio), p.label, p.scene) for p in placed if p.kind == "sound"]
+    loops = [timing.Heard(item.start, item.end, item.name, None) for item in finished if _gapped(item.options)]
+    return timing.walk_notes(moves) + timing.mention_notes(timing.runs(sounds, loops), said) + timing.count_notes(said, sounds)
+
+
+def _stage_notes(world, total, placed, moves, said, scenes):
+    """Problems with where people are. The world has to be finished first."""
+    made = [(p.start, p.start + _goes_quiet(p.audio), p.label, world.spoken(p.source.character))
+            for p in placed if p.kind == "sound" and p.source and p.source.character]
+    times = np.arange(0.0, total, POSITION_STEP)
+    where = {world.spoken(key): list(zip(*world._track(key, times))) for key in world.tracks}
+    cuts = [entry[0] for entry in world.listening[1:]]
+    return timing.carried_notes(made, moves) + timing.jump_notes(where, moves, said, cuts, [t for t, _, _ in scenes])
+
+
+def _foreseen(placed, world, total, placer, wear_at, notes, moves, said, finished, scenes):
+    """What the Mix check would say about the walks, the timing and the loudness of each line and sound."""
+    if world.here:
+        world.finish(total + 1)
+        notes = notes + _stage_notes(world, total, placed, moves, said, scenes)
+    notes = notes + _timing_notes(placed, finished, moves, said)
+    levels = {"speech": [], "sound": []}
+    for p in placed:
+        if p.kind not in levels:
+            continue
+        clip = p.audio[:SAMPLE_RATE] if p.kind == "speech" else p.audio   # a second of a voice is enough to know its level
+        if world.here and p.source:
+            wear_at(p.start)
+            clip = _on_stage(clip, p.source, world, p.start, p.options, placer, p.kind)
+        levels[p.kind].append((p.start, mixcheck.level(clip), p.label))
+    if levels["speech"]:
+        voice = float(np.median([lv for _, lv, _ in levels["speech"]]))
+        notes = notes + mixcheck.loudness_notes(levels["speech"], levels["sound"], voice)
+    words = {s.label: s.text for s in said}
+    return sorted((at, " ".join([text] + [f'({label} says "{words[label]}")' for label in words if f"{label} is" in text]))
+                  for at, text in notes + world.notes)
 
 
 POSITION_STEP = 0.5   # seconds between the positions saved for  where <film> --at

@@ -1005,6 +1005,9 @@ class FilmMaker(wx.Frame):
         if script.worth_checking:
             message += "\n\nWorth checking, in case it isn't what you meant:\n" + "\n".join(
                 f"Line {line}: {words}" for line, words in script.worth_checking)
+        if script.foreseen:
+            message += "\n\nLikely in the finished film, at about these times:\n" + "\n".join(
+                f"{int(at // 60)}:{int(at % 60):02d}  {words}" for at, words in script.foreseen)
         self.say(message)
         self.tell(message, "Check script")
 

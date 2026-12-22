@@ -744,6 +744,8 @@ class World(Company):
             if i:
                 cuts.append(begin)
             part = slice(begin, n)
+            # Standing in a room we face its front, whoever's ears we heard through before.
+            turned[part], ears[part] = 0.0, shapes.EARS["standing"]
             if mode == "fixed":
                 x[part], y[part] = value
                 place[part] = self._ids[where]

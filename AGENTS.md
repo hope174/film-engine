@@ -23,6 +23,8 @@ with `& .\filmengine\run.bat`. In cmd, use `filmengine\run.bat`. From a POSIX sh
 3. Check it: `filmengine\run.bat check <film-name>`. Repeat until it reports no problems. Exit code 0
    means OK, 1 means problems in the script (the output gives line numbers and suggestions),
    2 means an engine bug (details in `.cache/last-error.txt`; report it, don't work around it).
+   It also lays out the whole film silently and lists what is likely to be wrong in it, such as a sound too quiet to hear
+   or someone who jumps. Fix those before making it, unless they are on purpose.
 4. Make it: `filmengine\run.bat make <film-name>`. Never pass `--play` or `--ask-play`. They play
    audio on the user's speakers or wait for keyboard input. The film is written to
    `films/<film-name>/output/<Title>.ogg`. Films are always OGG: never add a `Format:` line.

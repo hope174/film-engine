@@ -77,6 +77,10 @@ def cmd_check(args):
         print("\nWorth checking, in case it isn't what you meant:")
         for line, words in script.worth_checking:
             print(f"Line {line}: {words}")
+    if script.foreseen:
+        print("\nLikely in the finished film, at about these times:")
+        for at, words in script.foreseen:
+            print(f"{int(at // 60)}:{int(at % 60):02d}  {words}")
 
 
 def cmd_where(args):

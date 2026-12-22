@@ -81,12 +81,13 @@ def make_film(script_path, say=print, wav=False, part=None):
 
 
 def check_film(script_path):
-    """Look for problems. Returns the parsed script. Raises ScriptErrors."""
+    """Look for problems. Returns the parsed script, with what is worth checking in worth_checking, as (line number,
+    words), and in foreseen, as (about when in the film, words). Raises ScriptErrors."""
     from . import render
     from .script import parse_script
 
     script = parse_script(script_path)
-    render.check(script)
+    script.foreseen = render.foresee(script)
     return script
 
 
