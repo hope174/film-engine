@@ -840,6 +840,7 @@ def _save_positions(world, total, said, path):
              world.places[world.place_of(key, float(t))].name, pose] for i, t, pose in zip(index, times, poses)]
     listening = [[t, mode, world.spoken(value) if mode != "fixed" else None, world.places[place].name if place else None]
                  for t, mode, value, _, place in world.listening]
+    Path(path).parent.mkdir(parents=True, exist_ok=True)   # a new film has no output folder yet
     Path(path).write_text(json.dumps({"step": POSITION_STEP, "people": people, "listening": listening,
                                       "said": [[s.start, s.end, s.label, s.text] for s in said]}), encoding="utf-8")
 
