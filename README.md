@@ -150,6 +150,18 @@ the Python environment of the local voices. Everything stays on the computer.
 crash, a freeze or a power cut, run `index-sounds` again and it carries on. Files that were open in a crash are tried alone, and are left out after
 three. Only new and changed files are done again, and a second copy of the library is skipped.
 
+### Real rooms and Steam Audio
+
+`[reverb: real]` is a `reverb.RealRoom`, which `World.reverb_of` measures into a `Room` with a `shape` (`acoustics.Shape`). `acoustics.py` uses
+Pyroomacoustics for how long the room rings and for the first reflection from each of its six sides. `World.reflections` follows the
+source and the listener, `Placer.reflections` draws each one from its own direction, and OpenAL draws the rest as for any room.
+`EARLY`, `SOFTER` and the amounts keep it about as strong as `[reverb: hallway]`. Other reverbs never touch any of this.
+
+`steam.py` calls Valve's Steam Audio (Apache 2.0) through ctypes for one thing: how much of a source a piece of furniture hides, in `shapes.shade`.
+Each box is a scene of its own, so things dull a sound smoothly and by the same most (`THING_SHADE`) as the simpler sums used without it.
+People in the way, closed doors and direction don't use it. The library isn't in git: `steam-audio` downloads Valve's release, checks its SHA-256,
+tries it out in a child process, and keeps it in `%LOCALAPPDATA%\FilmEngine\steam-audio`. The structures in `steam.py` match version 4.8.1 only.
+
 ## Git
 
 `films/` is ignored: the repository is public and the films are private, so they stay on this

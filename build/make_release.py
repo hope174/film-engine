@@ -40,6 +40,7 @@ def main():
         "--add-data", f"{ROOT / 'filmengine' / 'template_script.txt'};filmengine",
         "--add-data", f"{ROOT / 'filmengine' / 'openal'};filmengine/openal",
         "--collect-data", "edge_tts", "--collect-data", "certifi",
+        "--collect-all", "pyroomacoustics",
         str(ROOT / "Film Maker.pyw"),
     ], check=True)
 

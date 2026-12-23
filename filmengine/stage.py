@@ -21,7 +21,8 @@ from dataclasses import dataclass, field, replace
 
 import numpy as np
 
-from . import shapes
+from . import acoustics, reverb, shapes
+from .errors import FilmError
 from .people import Company, StageError
 
 RATE = 100             # positions are worked out this many times a second
@@ -248,11 +249,54 @@ class World(Company):
 
     def set_reverb(self, room, t):
         place = self.places[self._need_place("reverb")]
+        if isinstance(room, reverb.RealRoom) and place.walls is None:
+            raise StageError(f"A real reverb is worked out from the walls, and {place.name} has none. Put a line such as  "
+                             "[walls: left 1.5, right 1.5, ahead 1.2, back 1.5]  before it, or name a kind of room, such as  [reverb: kitchen]")
+        if isinstance(room, reverb.RealRoom):
+            try:
+                acoustics.library()
+            except FilmError as e:
+                raise StageError(str(e))
         place.reverbs = [r for r in place.reverbs if r[0] < t] + [(t, room)]
 
     def reverb_of(self, place, t):
         """The reverb.Room of a place at a time, or None if it has no reverb."""
-        return _steps_at(self.places[place].reverbs, np.array([t]), None)[0]
+        room = _steps_at(self.places[place].reverbs, np.array([t]), None)[0]
+        if isinstance(room, reverb.RealRoom):
+            p = self.places[place]
+            room = room.measured(p.walls, p.floor, p.things.values(), p.areas.values())
+        return room
+
+    def reflections(self, place, shape, source, start, seconds):
+        """The first reflections of a source in a real room, as acoustics.Reflections with a value every 10 ms, or one value
+        when nothing moves. None if the source and the listener are never in the place together."""
+        times, index = self._stretch(start, seconds)
+        if source.character:
+            (x, y), theirs = self._track(source.character, times), self._place_ids(source.character, times)
+            high = self._pose_heights(source.character, times, shapes.EARS)
+        else:
+            (x, y), theirs = source.position, np.full(len(times), self._ids[source.place])
+            high = self._ears[index] if source.high is None else source.high
+        if not ((theirs == self._ids[place]) & (self._place[index] == self._ids[place])).any():
+            return None
+        left, _, back, _ = self._walls(place)
+
+        def metres(x, y, high):
+            return np.stack([np.broadcast_to(v, len(times)) for v in
+                             ((x - left) * acoustics.METRES, (y - back) * acoustics.METRES, high)], axis=1)
+        there, here = metres(x, y, high), metres(self._x[index], self._y[index], self._ears[index])
+        turned = self._turned[index]
+        if max(np.ptp(there, axis=0).max(), np.ptp(here, axis=0).max(), np.ptp(turned) / 100) < 1e-3:
+            found = acoustics.reflections(shape, there[:1], here[:1])
+            found.angle = found.angle - turned[:1]
+            return found
+        # Ten times a second is enough to follow someone walking. In between, it glides.
+        some = np.unique(np.append(np.arange(0, len(times), 10), len(times) - 1))
+        found = acoustics.reflections(shape, there[some], here[some])
+        for name in ("delay", "gain", "high", "angle", "up"):
+            setattr(found, name, np.array([np.interp(np.arange(len(times)), some, row) for row in getattr(found, name)]))
+        found.angle = found.angle - turned
+        return found
 
     def _walls(self, place):
         """The walls of a place as (left, right, back, front) on the whole stage, or None."""

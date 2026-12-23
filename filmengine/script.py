@@ -692,10 +692,10 @@ def _parse_reverb(parts, number):
     name = re.sub(r"^(?:a|an|the)\s+", "", parts[0].lower())
     if name in ("off", "none", "no"):
         return Cue("reverb", "off", Options(), number, {"room": None})
-    if name not in reverb.ROOMS:
-        close = difflib.get_close_matches(name, list(reverb.ROOMS), n=1, cutoff=0.6)
+    if name not in reverb.ROOMS and name != reverb.REAL:
+        close = difflib.get_close_matches(name, list(reverb.ROOMS) + [reverb.REAL], n=1, cutoff=0.6)
         raise OptionError(f'I don\'t know the reverb "{parts[0]}". ' + (f"Did you mean {close[0]}? " if close else "")
-                          + "You can use: " + ", ".join(reverb.ROOMS) + ", or off.")
+                          + "You can use: " + ", ".join(reverb.ROOMS) + ", real, or off.")
     words, numbers = [], {}
     for part in parts[1:]:
         match = re.match(r"^(amount|decay|brightness|size)\s+(\d+(?:\.\d+)?)\s*(?:%|seconds?|metres?|meters?)?$", part.lower())

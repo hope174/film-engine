@@ -25,6 +25,9 @@ if errorlevel 1 (
     echo Installing ffmpeg, which lets the engine save MP3 files and read more kinds of sound file...
     winget install --id Gyan.FFmpeg --scope user --silent --accept-package-agreements --accept-source-agreements
 )
+echo Adding Steam Audio, which works out how furniture hides sounds...
+%PY% -m filmengine steam-audio
+if errorlevel 1 echo Films will work without it.
 echo.
 echo All done. The film engine is ready.
 pause

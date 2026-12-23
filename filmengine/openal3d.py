@@ -318,6 +318,31 @@ class Placer:
         return pieces.keep(pieces.fingerprint("room", self.ears.head, mono, angle, up, room),
                            lambda: self.ears.room(mono, angle, up, room))
 
+    def reflections(self, mono, found, gain):
+        """The first reflections of a sound, each from its own direction. found is an acoustics.Reflections."""
+        return pieces.keep(pieces.fingerprint("reflections", self.ears.head, mono, gain, found.delay, found.gain, found.high,
+                                              found.angle, found.up), lambda: self._draw_reflections(mono, found, gain))
+
+    def _draw_reflections(self, mono, found, gain):
+        n = len(mono)
+        total = n + int(found.delay.max() * SAMPLE_RATE) + 2
+        low = effects._filter(np.stack([mono, mono], axis=1), "lowpass", 2000, order=2)[:, 0]
+        out = np.zeros((total, 2), dtype=np.float32)
+        for delay, loud, high, angle, up in zip(found.delay, found.gain, found.high, found.angle, found.up):
+            if len(delay) == 1:
+                shift = int(round(delay[0] * SAMPLE_RATE))
+                bounce = np.zeros(total, dtype=np.float32)
+                bounce[shift:shift + n] = (low + (mono - low) * high[0]) * loud[0]
+            else:
+                samples = np.arange(total)
+                at = np.minimum(samples / BLOCK, len(delay) - 1)
+                follow = [np.interp(at, np.arange(len(delay)), values) for values in (delay, loud, high)]
+                heard = samples - follow[0] * SAMPLE_RATE
+                deep, whole = (np.interp(heard, np.arange(n), clip, left=0, right=0) for clip in (low, mono))
+                bounce = ((deep + (whole - deep) * follow[2]) * follow[1]).astype(np.float32)
+            out += self.ears.draw(bounce, angle, up)
+        return out * gain
+
     def position(self, audio, angle=None, distance=None, movement=None, up=None):
         if angle is None and distance is None and movement is None and up is None:
             return audio

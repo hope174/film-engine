@@ -12,6 +12,9 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from . import steam
+from .acoustics import METRES
+
 BODY = 0.2              # how far a person reaches from their middle
 CLEARANCE = 0.15        # how far people keep from things when they walk past
 REACH = 0.25            # how far from a thing someone stands to use it
@@ -149,6 +152,29 @@ def _best(spots, cost, things, people, walls):
     return min(free, key=cost) if free else None
 
 
+def _hidden_by_steam(thing, sx, sy, source_height, lx, ly, listener_height, far):
+    """How much of a source a thing hides, from 0 to 1 for every moment, or None without Steam Audio."""
+    if not steam.ready():
+        return None
+    out = np.zeros(len(sx))
+    # Only ask about the moments when it could be in the way. Each place someone stands is asked about once.
+    first, last = _chord(thing, lx, ly, sx, sy, 1.1 * steam.HEAD / METRES)
+    lowest = np.minimum(source_height, listener_height) - steam.HEAD
+    near = (last - first > 1e-6) & (lowest < thing.height) & (far > steam.HEAD / METRES)
+    if not near.any():
+        return out
+    places = []
+    for x, y, high in ((sx, sy, source_height), (lx, ly, listener_height)):
+        u, v = thing.local(x, y)
+        places += [u * METRES, np.broadcast_to(high, np.shape(sx)), v * METRES]
+    rows, which = np.unique(np.stack(places, axis=1)[near].round(3), axis=0, return_inverse=True)
+    seen = steam.seen(thing.width * METRES, thing.height, thing.depth * METRES, rows[:, :3], rows[:, 3:])
+    if seen is None:
+        return None
+    out[near] = 1 - seen[which.reshape(-1)]
+    return out
+
+
 def shade(source, source_height, listener, listener_height, things, people):
     """How much of a sound is lost because something is in the way, from 0 to 1.
 
@@ -157,19 +183,22 @@ def shade(source, source_height, listener, listener_height, things, people):
     takes a little while to have its full effect, so nothing jumps."""
     sx, sy = source
     lx, ly = listener
-    through = np.ones(len(sx))
     far = np.hypot(sx - lx, sy - ly)
+    through = np.ones(len(sx))
     for thing in things:
         for x, y in ((sx, sy), (lx, ly)):
             u, v = thing.local(x, y)
             if ((np.abs(u) <= thing.width / 2) & (np.abs(v) <= thing.depth / 2)).any():
                 break  # a sound on the thing, or someone sitting on it, isn't behind it
         else:
-            first, last = _chord(thing, lx, ly, sx, sy)
-            passes = np.clip(last - first, 0, 1) * far
-            at = np.clip((first + last) / 2, 0, 1)
-            line = listener_height + (source_height - listener_height) * at
-            through *= 1 - THING_SHADE * np.clip(passes / 0.25, 0, 1) * np.clip((thing.height - line) / 0.2, 0, 1)
+            hidden = _hidden_by_steam(thing, sx, sy, source_height, lx, ly, listener_height, far)
+            if hidden is None:      # Steam Audio isn't on this computer
+                first, last = _chord(thing, lx, ly, sx, sy)
+                passes = np.clip(last - first, 0, 1) * far
+                at = np.clip((first + last) / 2, 0, 1)
+                line = listener_height + (source_height - listener_height) * at
+                hidden = np.clip(passes / 0.25, 0, 1) * np.clip((thing.height - line) / 0.2, 0, 1)
+            through *= 1 - THING_SHADE * hidden
     for px, py, top in people:
         along = np.clip(((px - lx) * (sx - lx) + (py - ly) * (sy - ly)) / np.maximum(far, 1e-6) ** 2, 0, 1)
         miss = np.hypot(lx + (sx - lx) * along - px, ly + (sy - ly) * along - py)

@@ -6,6 +6,8 @@ much of it is heard. settings() turns that into the numbers OpenAL's reverb want
 
 from dataclasses import dataclass, replace
 
+from . import acoustics
+
 SPEED_OF_SOUND = 343.0
 MOST = {"amount": 200, "decay": 10, "brightness": 100, "size": 60}
 LEAST = {"amount": 0, "decay": 0.1, "brightness": 0, "size": 1}
@@ -17,6 +19,7 @@ class Room:
     decay: float        # seconds for it to die away
     brightness: float   # 0 is dull, like carpet and curtains; 100 is hard, like tiles
     size: float         # metres across, which sets how soon the first reflections come
+    shape: object = None   # an acoustics.Shape, for a real room, whose first reflections come from its own walls
 
     def changed(self, **values):
         return replace(self, **{k: float(min(MOST[k], max(LEAST[k], v))) for k, v in values.items()})
@@ -41,6 +44,21 @@ class Room:
         }
 
 
+@dataclass(frozen=True)
+class RealRoom:
+    """[reverb: real], which is worked out from the walls, floor and furniture of the place it belongs to."""
+    words: tuple = ()
+    numbers: tuple = ()     # exact numbers from the script, which win
+
+    def in_words(self):
+        return "worked out from the walls, floor and furniture"
+
+    def measured(self, walls, floor, things, rugs):
+        shape = acoustics.shape(walls, floor, things, rugs, self.words)
+        return _changed(Room(*acoustics.measure(shape), shape=shape), [w for w in self.words if w in ("light", "heavy")],
+                        dict(self.numbers))
+
+
 # Ordinary rooms are kept gentle, as a real room with furniture is.
 ROOMS = {
     "bedroom": Room(12, 0.3, 25, 4),
@@ -57,12 +75,18 @@ ROOMS = {
     "cave": Room(50, 2.8, 40, 20),
     "tunnel": Room(50, 2.2, 60, 12),
 }
+REAL = "real"
 WORDS = ("light", "heavy", "dull", "bright")
 
 
 def describe(name, words=(), numbers=None):
     """A Room from the name of one, plain words that change it, and exact numbers, which win."""
-    room = ROOMS[name]
+    if name == REAL:
+        return RealRoom(tuple(words), tuple((numbers or {}).items()))
+    return _changed(ROOMS[name], words, numbers)
+
+
+def _changed(room, words, numbers):
     if "dull" in words:
         room = room.changed(brightness=10, decay=room.decay * 0.8)
     if "bright" in words:

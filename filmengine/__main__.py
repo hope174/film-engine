@@ -111,6 +111,22 @@ def cmd_sound_check(args):
     if problem:
         raise FilmError(f"Warning: OpenAL does not work on this computer, so films will use the old left and right sound instead of 3D. {problem}")
     print("3D sound works on this computer.")
+    from . import steam
+
+    print("Steam Audio works on this computer." if steam.ready() else
+          "Steam Audio isn't installed, so furniture in the way is worked out more simply. To add it, run:  filmengine\\run.bat steam-audio")
+
+
+def cmd_steam_audio(args):
+    from . import steam
+
+    if args.inside:  # the process that may crash; steam.install() is waiting for its answer
+        try:
+            steam.self_test()
+        except steam.SteamError as e:
+            raise FilmError(str(e))
+        return
+    steam.install()
 
 
 def cmd_ears(args):
@@ -257,7 +273,7 @@ def cmd_words(args):
         ("What people can do, after their name, such as [Mara: pick up mug]", DEED_EXAMPLES),
         ("Measurements for objects, spots, doors and walls", ["left 0.5", "right 0.5", "ahead 0.8", "back 0.8",
                                                              "width 0.9", "depth 0.5", "height 0.75", "turned 45"]),
-        ("Reverbs for a place, in [reverb: ...]", list(reverb.ROOMS) + ["off"]),
+        ("Reverbs for a place, in [reverb: ...]", list(reverb.ROOMS) + [reverb.REAL, "off"]),
         ("Words that change a reverb", list(reverb.WORDS) + ["amount 30", "decay 0.7", "brightness 50", "size 5"]),
         ("Ears, in [ears: ...] or Ears:", heads()),
         ("Kinds of object", ["seat", "bed"]),
@@ -311,6 +327,10 @@ def main(argv=None):
     p = sub.add_parser("sound-check", help="see if 3D sound works on this computer (silent)")
     p.add_argument("--inside", action="store_true", help=argparse.SUPPRESS)
     p.set_defaults(func=cmd_sound_check)
+
+    p = sub.add_parser("steam-audio", help="download Steam Audio, which works out how furniture hides sounds (silent)")
+    p.add_argument("--inside", action="store_true", help=argparse.SUPPRESS)
+    p.set_defaults(func=cmd_steam_audio)
 
     p = sub.add_parser("ears", help="list or choose whose ears films are heard through")
     p.add_argument("name", nargs="?")

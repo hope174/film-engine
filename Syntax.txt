@@ -510,11 +510,22 @@ Right:
     [reverb: hallway, amount 25, decay 0.6, brightness 40, size 5]
     [reverb: off]
 Right:
+    [place: Den]
+    [walls: left 1.5, right 1.5, ahead 1.8, back 1.8]
+    [object: couch, ahead 1, seat]
+    [reverb: real]
+    (real is worked out from the walls, floor and furniture, so the place needs walls first.)
+    [reverb: real, light]
+Right:
     Reverb: 50
     (Every place has half as much of its reverb. Reverb: off takes it all away.)
 Wrong:
     [reverb: hallway]
     (Write the place first, such as [place: Hallway].)
+Wrong:
+    [place: Den]
+    [reverb: real]
+    (There are no walls to work it out from.)
 Wrong:
     [place: Hallway]
     [reverb: hallway, amount lots]

@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 from scipy.signal import butter, sosfiltfilt
 
-from . import audio, builtin_sounds, effects, local_voices, loudness, mixcheck, openal3d, pieces, stage, timing, tts, voices
+from . import acoustics, audio, builtin_sounds, effects, local_voices, loudness, mixcheck, openal3d, pieces, stage, timing, tts, voices
 from .audio import SAMPLE_RATE
 from .errors import FilmError, ScriptErrors, ScriptProblem
 from .paths import GAINS_FILE, SHARED_SOUNDS_DIR, SOUND_FOLDERS_FILE
@@ -1060,9 +1060,14 @@ def _answers(p, world, placer, share):
             continue
         room = room.changed(amount=room.amount * share)
         if theirs.any():
-            wet = placer.room(dry * effects.envelope(theirs, len(dry))[:, 0], angle, up, room)
+            said = dry * effects.envelope(theirs, len(dry))[:, 0]
+            first = _first_reflections(p, world, placer, place, room, said)
+            wet = placer.room(said, angle, up, room if first is None else room.changed(amount=room.amount * (1 - acoustics.EARLY) ** 0.5))
             if wet is None:
                 return []
+            if first is not None:
+                wet = wet.copy()
+                wet[:len(first)] += first[:len(wet)]
             here = effects.envelope(world.inside(place, p.start, audio.seconds(wet)), len(wet))
             sound = wet * here
             if here.min() < 1 and p.source:
@@ -1077,6 +1082,20 @@ def _answers(p, world, placer, share):
                 return []
             out.append(Placed(p.start, wet, "room", p.label, p.scene))
     return out
+
+
+def _first_reflections(p, world, placer, place, room, said):
+    """What comes straight back from the walls, floor and ceiling of a real room, or None if there is none to hear. Together with
+    the rest of the reverb it is about as strong as the ordinary reverb of a hallway, so a real room is never too much."""
+    if room.shape is None or p.source is None or not hasattr(placer, "reflections"):
+        return None
+    found = world.reflections(place, room.shape, p.source, p.start, audio.seconds(p.audio))
+    if found is None:
+        return None
+    usual = acoustics.usual_gain(room.shape)
+    together = np.sqrt((found.gain ** 2).sum(axis=0))
+    found.gain = found.gain * np.minimum(1, 1.4 * usual / together)      # right beside a wall
+    return placer.reflections(said, found, room.amount / 100 * acoustics.EARLY ** 0.5 * acoustics.SOFTER / usual)
 
 
 _CHANNEL_NAMES = ("music", "ambience", "background")

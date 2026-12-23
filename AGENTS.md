@@ -117,6 +117,8 @@ These English voices are known to exist and sound distinct. Use the short name i
 - Give a place `[reverb: ...]` when the real place would have it, such as a hallway, bathroom, stairwell or church. Use the
   ordinary `[reverb: hallway]` in hallways unless told otherwise, and none in furnished rooms or for distance. Never use the `echo`,
   `hall`, `church` or `cave` styles for a place. See REVERB in `Syntax.txt`.
+  `[reverb: real]` works the reverb out from a room's walls, floor and furniture. It is gentle, but use it only where a reverb
+  would be used anyway, or when asked, and don't swap it in for a reverb the user has already approved.
 - Don't add an `Ears:` line unless asked. The head is chosen for the whole computer with `filmengine\run.bat ears`.
 - Use `[pause 1]` to `[pause 3]` between scenes, and end with `[stop all, fade out 4]`.
 - Spoken text is read literally. Write numbers, abbreviations and symbols the way they should be

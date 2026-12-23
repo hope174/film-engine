@@ -255,6 +255,7 @@ With shapes in a place:
     People walk around furniture and each other, and go from room to room through the doors.
     Someone who goes to an object stands beside it. They sit on a seat, and lie on a bed.
     Something tall, or a person, between us and a sound makes it a little duller. Voices pass over a table.
+    Steam Audio works this out for furniture, if it is installed. Setup adds it, or run  filmengine\run.bat steam-audio
     A sound in another room comes from the doorway, and has as far to travel as it would to walk.
     Walls let nothing through but the doors, so two rooms with no door between them are muffled.
     Feet are heard from the floor, and a voice comes from lower when its owner sits down.
@@ -397,6 +398,12 @@ large hall, church, cave and tunnel. Change them with light, heavy, dull or brig
     decay 0.7         how many seconds it takes to die away
     brightness 50     0 is dull, like carpet and curtains. 100 is hard, like tiles
     size 5            how many metres across the place is
+If the place has walls, the engine can work out its reverb for you:
+    [reverb: real]
+It uses the size of the room, its floor and its furniture, and the first reflections come from where the walls
+really are, so they change as people walk about. A carpet or a couch makes it softer. It is kept gentle.
+Write light or heavy after it for less or more, dull for a room full of soft things, or bright for a bare one.
+In a map, write  Reverb: real  under the room.
 Someone far away in the place has more reverb than someone close, as in real life. When we are in another
 room, the reverb comes through the doorway with the voice, and is muffled if the door is shut.
 Only people and sounds that are in the place get reverb: the ones put somewhere, or with an angle or

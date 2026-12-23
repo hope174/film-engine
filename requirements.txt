@@ -1,6 +1,7 @@
 edge-tts>=7.0
 miniaudio>=1.59
 numpy>=1.26
+pyroomacoustics>=0.8,<1
 scipy>=1.11
 soundfile>=0.12
 wxPython>=4.2
