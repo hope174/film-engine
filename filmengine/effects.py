@@ -390,6 +390,9 @@ class OldPlacer:
     def wear(self, head):
         pass
 
+    def together(self, jobs):
+        return [job(self) for job in jobs]
+
     def room(self, mono, angle, up, room):
         return None
 

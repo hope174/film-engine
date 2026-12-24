@@ -139,6 +139,14 @@ with a short run-up, so an edit only redraws the stretches where something moved
 `make --scene` and `make --lines` (a `render.Part`) lay out the whole film, then place and mix only what is heard in that stretch. It uses
 the gain of the last whole film (`.cache/film-gains.json`), so it is as loud as it will be there. Scenes become chapters through ffmpeg.
 
+### Several things at once
+
+`Placer.together` places up to eight sounds at the same time, each thread with an `Ears` of its own (OpenAL's thread contexts), so a job must
+only change what belongs to it. The result is the same as one at a time. `World` is only read once it is finished.
+
+When `check` finds no mistakes it starts `speak-early`, a hidden command in a program of its own, which fetches the lines from the voice
+service. `make` waits for it (`tts.wait_for_early`, a lock on `.cache/speech/early.lock`) and then fetches only what is missing.
+
 ### Finding sounds by description
 
 `index-sounds` describes every shared sound with the CLAP model (`laion/clap-htsat-unfused`, Apache 2.0, a 615 MB download the first time) and

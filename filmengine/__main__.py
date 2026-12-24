@@ -3,7 +3,7 @@
     python -m filmengine make <film>        make the audio file for a film
     python -m filmengine make <film> --scene kitchen    make only one scene, by name or number
     python -m filmengine make <film> --lines 40 60      make only some lines of the script
-    python -m filmengine check <film>       look for mistakes without making anything
+    python -m filmengine check <film>       look for mistakes without making the film, then start fetching its voices
     python -m filmengine where <film> [line]  say where everyone is after a line of the script
     python -m filmengine where <film> --at 1:20  say where everyone is heard at a moment of the finished film
     python -m filmengine map <map>          describe a map in words, and look for mistakes in it
@@ -26,6 +26,7 @@ import os
 import sys
 import time
 import traceback
+from pathlib import Path
 
 from .errors import FilmError
 from .films import check_film, create_film, find_script, list_films, make_film
@@ -67,10 +68,20 @@ def cmd_make(args):
             os.startfile(written[0])
 
 
+def cmd_speak_early(args):
+    from .render import speak_early
+    from .script import parse_script
+
+    speak_early(parse_script(Path(args.script)))
+
+
 def cmd_check(args):
+    from . import tts
     from .script import Line
 
-    script = check_film(find_script(args.film))
+    path = find_script(args.film)
+    script = check_film(path)
+    tts.start_early(path)
     lines = sum(isinstance(e, Line) for e in script.events)
     print(f'"{script.title}" looks good. {len(script.cast)} characters and {lines} spoken lines. No problems found.')
     if script.worth_checking:
@@ -311,6 +322,10 @@ def main(argv=None):
     p = sub.add_parser("check", help="look for mistakes in a script")
     p.add_argument("film", nargs="?")
     p.set_defaults(func=cmd_check)
+
+    p = sub.add_parser("speak-early")   # started by check, by itself
+    p.add_argument("script")
+    p.set_defaults(func=cmd_speak_early)
 
     p = sub.add_parser("where", help="say where everyone is after a line of the script")
     p.add_argument("film")

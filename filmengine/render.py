@@ -8,6 +8,7 @@ import random
 import re
 import zlib
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -464,6 +465,28 @@ def _gains(path, gain=None):
         pass
 
 
+def _to_speak(script, cast_voices, ids):
+    """What the voices are asked to say, and the recorded takes used instead: ({id of a Line: request}, {id: path})."""
+    requests, recorded = {}, {}
+    for event in script.events:
+        if isinstance(event, Line):
+            take = recording_for(script.path.parent, ids[id(event)])
+            if take:
+                recorded[id(event)] = take
+                continue
+            opts = script.cast[event.speaker].options.combined_with(event.options)
+            voice = cast_voices[event.speaker]
+            feeling = opts.feeling if voice.startswith(local_voices.PREFIX) else None
+            requests[id(event)] = (event.text, voice, opts.rate, opts.pitch, feeling)
+    return requests, recorded
+
+
+def speak_early(script):
+    """Fetch the lines of a film from the voice service before it is made. Other kinds of voices wait for the make."""
+    cast_voices = {key: voices.resolve(member.voice) for key, member in script.cast.items()}
+    tts.speak_early(list(_to_speak(script, cast_voices, line_ids(script))[0].values()))
+
+
 def _render(script, output_base, formats, say, placer, kind, part=None, plan=False):
     film_dir = script.path.parent
     finder = SoundFinder(film_dir)
@@ -473,18 +496,9 @@ def _render(script, output_base, formats, say, placer, kind, part=None, plan=Fal
         write_lines_file(script, ids)
 
     # 1. Speak every line (cached lines are reused, recorded takes replace generated ones).
-    requests = {}
-    recorded = {}
-    for event in script.events:
-        if isinstance(event, Line):
-            take = recording_for(film_dir, ids[id(event)])
-            if take:
-                recorded[id(event)] = take
-                continue
-            opts = script.cast[event.speaker].options.combined_with(event.options)
-            voice = cast_voices[event.speaker]
-            feeling = opts.feeling if voice.startswith(local_voices.PREFIX) else None
-            requests[id(event)] = (event.text, voice, opts.rate, opts.pitch, feeling)
+    if not plan:
+        tts.wait_for_early()
+    requests, recorded = _to_speak(script, cast_voices, ids)
     if recorded:
         say(f"Using {len(recorded)} recorded lines from the voice folder.")
     unique = set(requests.values())
@@ -526,7 +540,7 @@ def _render(script, output_base, formats, say, placer, kind, part=None, plan=Fal
     side_ends = 0.0
     source_of = {id(e): s for e, s in zip(script.events, script.sources)}
 
-    def wear_at(when):
+    def wear_at(when, placer=placer):
         placer.wear([head for since, head in worn if since <= when][-1])
 
     def stop_channel(key, at, fade):
@@ -774,39 +788,15 @@ def _render(script, output_base, formats, say, placer, kind, part=None, plan=Fal
     if plan:
         return _foreseen(placed, world, total, placer, wear_at, notes, moves, said, finished, scenes)
     say("Mixing...")
-    if world.here:
-        world.finish(total + 1)
-        notes += _stage_notes(world, total, placed, moves, said, scenes)
-        answers = []
-        for p in placed:
-            wear_at(p.start)
-            if p.source:
-                p.audio = _on_stage(p.audio, p.source, world, p.start, p.options, placer, p.kind)
-            if p.dry is not None:
-                answers += _answers(p, world, placer, script.reverb)
-        placed += answers
-        if not part:
-            world.check_walks()
-            _save_positions(world, total, said, f"{output_base} - positions.json")
-        notes += world.notes
-    notes += _timing_notes(placed, finished, moves, said)
-    n = int(np.ceil((end - begin) * SAMPLE_RATE)) + 1
-    mix = np.zeros((n, 2), dtype=np.float32)
-    for p in placed:
-        if p.kind == "speech":
-            _add(mix, p.audio, p.start - begin)
-    voices_only = mix.copy()
-    for p in placed:
-        if p.kind != "speech":
-            _add(mix, p.audio, p.start - begin)
     duck = _duck_envelope(speech_spans, int(np.ceil(total * SAMPLE_RATE)) + 1)
-    beds = []
-    for item in finished:
+
+    def lay_bed(item, placer):
+        """(when it starts, its clip, its clip dipped under the words, its length before any cutting), or None if it isn't heard."""
         start = max(item.start, 0.0)
-        wear_at(start)
+        wear_at(start, placer)
         length = int((item.end - start) * SAMPLE_RATE)
         if length <= 0 or start >= end or item.end <= begin:
-            continue
+            return None
         opts = item.options
         if not opts.loop:
             clip = item.audio[:length]
@@ -822,7 +812,7 @@ def _render(script, output_base, formats, say, placer, kind, part=None, plan=Fal
             start += skipped
             clip = clip[int(round(skipped * SAMPLE_RATE)):int(round((end - start + skipped) * SAMPLE_RATE))]
             if not len(clip):
-                continue
+                return None
         if item.source:
             size, emitter = opts.size, world.emitters.get(item.channel)
             if size is None and emitter:
@@ -836,17 +826,52 @@ def _render(script, output_base, formats, say, placer, kind, part=None, plan=Fal
         if not part:
             clip = audio.fade(clip, opts.fade_in, min(item.fade_out, audio.seconds(clip)))
         clip = clip * (opts.gain * _default_level(item.channel))
+        i = int(start * SAMPLE_RATE)
+        return start, clip, _dip(clip, duck[i:i + len(clip)]) if _ducked(item) else clip, length
+
+    # The long beds go first, so that none is left to finish alone at the end.
+    work, laid = [partial(lay_bed, item) for item in finished], None
+    if world.here:
+        world.finish(total + 1)
+        notes += _stage_notes(world, total, placed, moves, said, scenes)
+
+        def put_on_stage(p, placer):
+            wear_at(p.start, placer)
+            if p.source:
+                p.audio = _on_stage(p.audio, p.source, world, p.start, p.options, placer, p.kind)
+            return _answers(p, world, placer, script.reverb) if p.dry is not None else []
+
+        done = placer.together(work + [partial(put_on_stage, p) for p in placed])
+        laid = done[:len(work)]
+        for answers in done[len(work):]:
+            placed += answers
+        if not part:
+            world.check_walks()
+            _save_positions(world, total, said, f"{output_base} - positions.json")
+        notes += world.notes
+    if laid is None:
+        laid = placer.together(work)
+    notes += _timing_notes(placed, finished, moves, said)
+    n = int(np.ceil((end - begin) * SAMPLE_RATE)) + 1
+    mix = np.zeros((n, 2), dtype=np.float32)
+    for p in placed:
+        if p.kind == "speech":
+            _add(mix, p.audio, p.start - begin)
+    voices_only = mix.copy()
+    for p in placed:
+        if p.kind != "speech":
+            _add(mix, p.audio, p.start - begin)
+    beds = []
+    for item, bed in zip(finished, laid):
+        if bed is None:
+            continue
+        start, clip, dipped, length = bed
         if item.channel == "music" and item.end < total - 0.1 and len(item.audio) > 60 * SAMPLE_RATE \
                 and length < len(item.audio) - SAMPLE_RATE:
             notes.append((item.end, f"The song {item.name} is cut off {_fmt_time((len(item.audio) - length) / SAMPLE_RATE)} "
                           "before its end."))
-        # Music dips under speech unless told "no duck"; other sounds only if told "duck".
-        ducked = opts.duck if opts.duck is not None else item.channel == "music"
-        beds.append((start, clip, item.name, "sound" if item.channel not in _CHANNEL_NAMES else item.channel, ducked))
-        if ducked:
-            i = int(start * SAMPLE_RATE)
-            clip = _dip(clip, duck[i:i + len(clip)])
-        _add(mix, clip, start - begin)
+        beds.append((start, clip, item.name, "sound" if item.channel not in _CHANNEL_NAMES else item.channel, _ducked(item)))
+        _add(mix, dipped, start - begin)
 
     scale = part and _gains(script.path) or loudness.film_gain(voices_only, mix)
     mix *= scale
@@ -928,6 +953,11 @@ def _save_positions(world, total, said, path):
     Path(path).parent.mkdir(parents=True, exist_ok=True)   # a new film has no output folder yet
     Path(path).write_text(json.dumps({"step": POSITION_STEP, "people": people, "listening": listening,
                                       "said": [[s.start, s.end, s.label, s.text] for s in said]}), encoding="utf-8")
+
+
+def _ducked(item):
+    """Music dips under speech unless told "no duck"; other sounds only if told "duck"."""
+    return item.options.duck if item.options.duck is not None else item.channel == "music"
 
 
 def _gapped(opts):

@@ -11,16 +11,19 @@ import hashlib
 import json
 import os
 import subprocess
+import sys
+import time
 
 import edge_tts
 
 from . import local_voices, piper_voices
 from .audio import NO_WINDOW
 from .errors import FilmError
-from .paths import TTS_CACHE_DIR
+from .paths import ROOT, TTS_CACHE_DIR
 from .voices import SAPI_PREFIX
 
-MAX_AT_ONCE = 4
+MAX_AT_ONCE = 8
+EARLY_SECONDS = 120   # the longest a film waits for lines that are already being fetched
 RETRIES = 5  # the voice service sometimes drops a request; waiting and asking again fixes it
 SILENT_RETRIES = 15  # it also sometimes sends back silence for a line that works the next time
 
@@ -50,7 +53,7 @@ async def _speak(text, voice, rate, pitch, path, gate):
         last_error = None
         failures = silences = 0
         while failures < RETRIES:
-            temp = path.with_suffix(".part")
+            temp = path.with_suffix(f".{os.getpid()}.part")   # a film being checked and one being made may want the same line
             try:
                 await edge_tts.Communicate(text, voice, rate=rate_s, pitch=pitch_s).save(str(temp))
                 os.replace(temp, path)
@@ -61,6 +64,8 @@ async def _speak(text, voice, rate, pitch, path, gate):
                     return f'The voice made no sound for "{text}". Check the line has real words in it.'
                 await asyncio.sleep(0.5)
             except Exception as e:  # network trouble: wait and try again
+                if path.exists():   # another film maker has just fetched the same line
+                    return None
                 last_error = e
                 failures += 1
                 await asyncio.sleep(2.0 * failures)
@@ -79,6 +84,57 @@ async def _speak_all(jobs, progress):
         return job, error
 
     return await asyncio.gather(*(one(j) for j in jobs))
+
+
+def _early_lock():
+    """An open file that only one program at a time can have, or None if another has it. Windows lets go of it by itself if
+    the program that has it ends in any way."""
+    import msvcrt
+
+    TTS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    file = open(TTS_CACHE_DIR / "early.lock", "a+b")
+    try:
+        file.seek(0)
+        msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+        return file
+    except OSError:
+        file.close()
+        return None
+
+
+def wait_for_early(seconds=EARLY_SECONDS):
+    """Wait while the voices of a film are being fetched early, so that no line is asked for twice. Returns the lock,
+    or None if it took too long, or this computer has no such locks. Closing it, or forgetting it, lets others in."""
+    until = time.monotonic() + seconds
+    try:
+        while (file := _early_lock()) is None and time.monotonic() < until:
+            time.sleep(0.2)
+        return file
+    except (ImportError, OSError):
+        return None
+
+
+def speak_early(requests):
+    """Fetch the lines that come from the voice service and aren't saved yet. Trouble is left for the make to explain."""
+    lock = wait_for_early()
+    if lock is None:
+        return
+    with lock:
+        online = [r for r in requests if not r[1].startswith((SAPI_PREFIX, local_voices.PREFIX, piper_voices.PREFIX))]
+        try:
+            synthesize(online)
+        except FilmError:
+            pass
+
+
+def start_early(script_path):
+    """Begin speak_early for a film in a program of its own, and don't wait for it."""
+    start = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, "-m", "filmengine"]
+    try:
+        subprocess.Popen(start + ["speak-early", str(script_path)], cwd=str(ROOT), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, creationflags=NO_WINDOW)
+    except OSError:
+        pass   # the make fetches them
 
 
 SAPI_SCRIPT = r"""

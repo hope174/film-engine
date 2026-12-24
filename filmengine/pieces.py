@@ -7,6 +7,7 @@ and the ones used longest ago are deleted when they take up too much room.
 
 import hashlib
 import os
+import threading
 from pathlib import Path
 
 import numpy as np
@@ -61,7 +62,7 @@ def find(key):
 def save(key, piece):
     """Save a piece. Trouble with the disk is never a problem: it is only made again next time."""
     path = _path(key)
-    temp = path.with_name(f"{key}.{os.getpid()}.part")
+    temp = path.with_name(f"{key}.{os.getpid()}.{threading.get_ident()}.part")
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         with open(temp, "wb") as f:

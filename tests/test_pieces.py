@@ -163,6 +163,26 @@ Mara: Four.
             self.make("Mara: Hello.", part=render.Part(at_line=1))
 
 
+@unittest.skipIf(REASON, REASON)
+class Together(unittest.TestCase):
+    def test_the_same_as_one_at_a_time(self):
+        noise = np.random.default_rng(1).normal(0, 0.1, SR // 2).astype(np.float32)
+        moving = np.linspace(0, 120, 51)
+        jobs = [lambda placer, a=a: placer.ears.draw(noise, moving + a, np.zeros(51)) for a in range(0, 200, 10)]
+        with openal3d.Ears() as ears:
+            placer = openal3d.Placer(ears)
+            alone, many = [job(placer) for job in jobs], placer.together(jobs)
+            for one, other in zip(alone, many):
+                np.testing.assert_allclose(one, other, atol=1e-5)
+            np.testing.assert_allclose(jobs[3](placer), alone[3], atol=1e-5)   # these ears still work afterwards
+
+    def test_trouble_in_one_is_told(self):
+        def broken(placer):
+            raise openal3d.OpenALError("broken")
+        with openal3d.Ears() as ears, self.assertRaisesRegex(openal3d.OpenALError, "broken"):
+            openal3d.Placer(ears).together([broken] + [lambda placer: 1] * 20)
+
+
 del WholeFilm  # so its own tests aren't run twice
 
 if __name__ == "__main__":

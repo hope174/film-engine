@@ -18,6 +18,7 @@ import os
 import subprocess
 import sys
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from ctypes import POINTER, byref, c_char_p, c_float, c_int, c_uint, c_void_p
 
 import numpy as np
@@ -57,7 +58,8 @@ class OpenALError(Exception):
 
 
 _library = None
-_lock = threading.RLock()   # OpenAL has one current context for the whole program
+_lock = threading.RLock()   # held while OpenAL is loaded, opened or closed. Each thread draws with Ears of its own.
+AT_ONCE = max(1, min(8, (os.cpu_count() or 2) // 2))   # how many sounds are placed at the same time
 
 
 def _load():
@@ -92,6 +94,7 @@ def _load():
             ("alSource3f", None, [c_uint, c_int, c_float, c_float, c_float]),
             ("alSourcef", None, [c_uint, c_int, c_float]),
             ("alSourcePlay", None, [c_uint]),
+            ("alcSetThreadContext", ctypes.c_byte, [c_void_p]),
             ("alcResetDeviceSOFT", ctypes.c_byte, [c_void_p, POINTER(c_int)]),
             ("alcGetStringiSOFT", c_char_p, [c_void_p, c_int, c_int]),
             ("alSource3i", None, [c_uint, c_int, c_int, c_int, c_int]),
@@ -140,9 +143,9 @@ class Ears:
         self._reverb_levels = {}
 
     def __enter__(self):
-        _lock.acquire()
         try:
-            self._open()
+            with _lock:
+                self._open()
         except BaseException:
             self.__exit__()
             raise
@@ -156,7 +159,7 @@ class Ears:
         if not al.alcIsRenderFormatSupportedSOFT(self.device, SAMPLE_RATE, ALC_STEREO, ALC_FLOAT):
             raise OpenALError("OpenAL can't make this kind of sound here.")
         self.context = al.alcCreateContext(self.device, self._wanted())
-        if not self.context or not al.alcMakeContextCurrent(self.context):
+        if not self.context or not al.alcSetThreadContext(self.context):
             raise OpenALError("OpenAL would not start.")
         al.alDistanceModel(0)
         count = c_int(0)
@@ -194,15 +197,15 @@ class Ears:
         self.delay, self.level = self._measured[head]
 
     def __exit__(self, *_):
-        try:
-            if self.context:
-                self.al.alcMakeContextCurrent(None)
-                self.al.alcDestroyContext(self.context)
-            if self.device:
-                self.al.alcCloseDevice(self.device)
-        finally:
-            self.device = self.context = None
-            _lock.release()
+        with _lock:
+            try:
+                if self.context:
+                    self.al.alcSetThreadContext(None)
+                    self.al.alcDestroyContext(self.context)
+                if self.device:
+                    self.al.alcCloseDevice(self.device)
+            finally:
+                self.device = self.context = None
 
     def _calibrate(self):
         """Find OpenAL's small delay, and the volume that makes straight ahead as loud as it was."""
@@ -233,6 +236,7 @@ class Ears:
         a, e = np.radians(angle), np.radians(up)
         x, y, z = np.sin(a) * np.cos(e), np.sin(e) * np.ones_like(a), -np.cos(a) * np.cos(e)
         still = away is None and len(a) == 1 or away is None and (np.ptp(x) < 1e-4 and np.ptp(y) < 1e-4 and np.ptp(z) < 1e-4)
+        al.alcSetThreadContext(self.context)   # other Ears may have been used on this thread since
         al.alGetError()
         buffer, source = c_uint(0), c_uint(0)
         al.alGenBuffers(1, byref(buffer))
@@ -310,6 +314,33 @@ class Placer:
 
     def wear(self, head):
         self.ears.wear(head)
+
+    def together(self, jobs):
+        """Do pieces of work that don't depend on each other, several at once. Each is job(placer), and is given a placer
+        that nothing else is using. Returns what they return, in the order of jobs."""
+        if min(AT_ONCE, len(jobs)) < 2:
+            return [job(self) for job in jobs]
+        results, waiting, stop = [None] * len(jobs), iter(list(enumerate(jobs))), threading.Event()
+        taking = threading.Lock()
+
+        def work():
+            try:
+                with Ears() as ears:
+                    placer = Placer(ears)
+                    while not stop.is_set():
+                        with taking:
+                            i, job = next(waiting, (None, None))
+                        if job is None:
+                            return
+                        results[i] = job(placer)
+            except BaseException:
+                stop.set()   # the others needn't finish what will be thrown away
+                raise
+
+        with ThreadPoolExecutor(min(AT_ONCE, len(jobs))) as team:
+            for worker in [team.submit(work) for _ in range(min(AT_ONCE, len(jobs)))]:
+                worker.result()
+        return results
 
     def room(self, mono, angle, up, room):
         """How a room answers a sound made in it, with its tail, or None where there is no reverb."""
