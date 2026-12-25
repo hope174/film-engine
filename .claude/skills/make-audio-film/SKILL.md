@@ -123,7 +123,10 @@ Walking, since the engine was updated:
 ## Traps
 
 - The same emitter or loop can't play twice at once. Stopping one ambience stops them all.
-- A long sound that plays once isn't stopped by `stop all`; give it a length.
+- `stop all` and `[stop name]` also end sounds that play once. After `stop all`, one with under 3 seconds left rings out.
+- `[ambience: x, crossfade 4]` overlaps the old background with the new one. `[music: x, end 12 after last words, fade in 3]` works out its own skip.
+- `[group: mugs, a, b volume 60]` then `[sound: mugs]`: recordings take turns.
+- "hard to make out" in the Mix check means words are covered: turn that sound down there, or move it off the words.
 - A plain walk or move has 60 steps at most (150 with while talking).
 - A sound name with no file plays a built-in sound. With `[avoid: built-in sounds]` (put it in the shared place
   file) the check refuses it; without it, it is listed under worth checking.

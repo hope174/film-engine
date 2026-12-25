@@ -34,7 +34,7 @@ with `& .\filmengine\run.bat`. In cmd, use `filmengine\run.bat`. From a POSIX sh
 5. Verify: you can't listen to the film, so read `output/<Title> - timeline.txt`. It lists the
    time of every line and sound. Check the order and the gaps, and that the total length is
    sensible. It ends with a Mix check that lists sounds much louder or quieter than the
-   voices, beds that may cover them, and dead silence. Fix what it lists unless it is on purpose.
+   voices, beds that may cover them, words that are hard to make out, and dead silence. Fix what it lists unless it is on purpose.
    Don't commit films: `films/` is ignored on purpose, because the repository is public and the films are private. They are kept on this computer and in OneDrive.
 
 When the film is finished and you are about to report back, run

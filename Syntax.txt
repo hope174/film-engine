@@ -148,8 +148,26 @@ Right:
     [background: fire, left]
 
 
+Crossfade lets the old ambience, background or music play on under the new one while it fades away.
+Right:
+    [ambience: rain]
+    [pause 3]
+    [ambience: wind, crossfade 4]
+Wrong:
+    [sound: thunder, crossfade 4]
+    (Only ambience, background and music can crossfade.)
+
+Music can be told when to reach its own last notes. The engine works out where in the piece to begin.
+Right:
+    [music: drone, end 12 after last words, fade in 3]
+Wrong:
+    [music: drone, end 12 after last words, skip 20]
+    (It works out the skip for itself.)
+
+
 STOPPING
 
+This stops sounds that play once too. After stop all, one with less than 3 seconds left finishes by itself.
 Right:
     [stop music]
     [stop ambience, fade out 4]
@@ -559,6 +577,19 @@ Wrong:
     [repeat 3]
     [sound: knock]
     (There is no [end], so the engine can't tell what to repeat.)
+
+
+SOUNDS THAT TAKE TURNS
+
+A group is one name for several recordings. Each time the name is used, the next one plays.
+A volume is for that recording alone. One without a volume is made as loud as the first.
+Right:
+    [group: bells, chime, beep, click volume 60]
+    [sound: bells]
+    [sound: bells, nowait, left]
+Wrong:
+    [group: bells, chime]
+    (A group needs at least two sounds.)
 
 
 SHARED FILES, AND THINGS TO AVOID

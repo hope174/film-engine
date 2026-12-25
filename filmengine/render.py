@@ -14,6 +14,7 @@ from pathlib import Path
 import numpy as np
 from scipy.signal import butter, sosfiltfilt
 
+from . import rules as house_rules
 from . import acoustics, audio, builtin_sounds, effects, local_voices, loudness, mixcheck, openal3d, pieces, stage, timing, tts, voices
 from .audio import SAMPLE_RATE
 from .errors import FilmError, ScriptErrors, ScriptProblem
@@ -35,6 +36,8 @@ WALK_STEPS = 6       # footsteps in a walk when the script doesn't say
 WALK_PACE = 0.55     # seconds between footsteps
 MAX_TALKING_PACE = 0.75   # the slowest pace for a walk that lasts as long as the talking; after that it takes more steps
 MAX_TALKING_STEPS = 150
+RINGS_OUT = 3.0      # [stop all] lets a sound that plays once finish by itself if it is over this soon
+QUIET_SPOT = 1.5     # music told when to end may end this much sooner or later, so that it starts at a quiet spot
 PART_TAIL = 1.0      # when only a part of a film is made, sounds may ring on this long after it
 
 
@@ -96,6 +99,8 @@ class SoundFinder:
         self.folders = [film_dir / "sounds", film_dir, SHARED_SOUNDS_DIR] + extra_sound_folders()
         self.loaded = {}
         self._index = None
+        self.groups = {}    # recordings that take turns, see Script.groups
+        self._turns = {}
 
     def index(self):
         if self._index is None:
@@ -127,8 +132,28 @@ class SoundFinder:
         return sorted(key for key in self.index()
                       if key.startswith(prefix) and key[len(prefix):].isdigit())
 
+    def members(self, name):
+        """The sounds a name stands for: the recordings of a group, or just itself."""
+        return [member for member, _ in self.groups.get(name.lower(), [(name, 1.0)])]
+
+    def pick(self, name):
+        """(the sound to play now, how much louder to make it). Each time, the next recording of a group. One with no
+        volume of its own is made as loud as the first."""
+        group = self.groups.get(name.lower())
+        if not group:
+            return name, 1.0
+        turn = self._turns.get(name.lower(), 0)
+        self._turns[name.lower()] = turn + 1
+        member, volume = group[turn % len(group)]
+        if volume is None:
+            first, first_volume = group[0]
+            volume = (first_volume or 1.0) * 10 ** ((mixcheck.level(self.find(first)) - mixcheck.level(self.find(member))) / 20)
+            volume = min(8.0, max(0.05, volume))
+        return member, volume
+
     def find(self, name):
-        """Returns audio, or raises FilmError with suggestions."""
+        """Returns audio, or raises FilmError with suggestions. For a group, its first recording."""
+        name = self.members(name)[0]
         key = name.lower()
         if key not in self.loaded:
             found = self.path_for(name)
@@ -185,6 +210,7 @@ BUILT_IN = "built-in sounds"   # [avoid: built-in sounds] makes a sound name wit
 def _check(script, finder):
     problems = []
     resolved = {}
+    finder.groups = script.groups
     for key, member in script.cast.items():
         try:
             resolved[key] = voices.resolve(member.voice)
@@ -209,7 +235,7 @@ def _check(script, finder):
             if event.action == "move" and "with" in event.words:
                 step_sets.append(event.words["with"])
         messages = [missing_steps(name) for name in step_sets if not finder.steps(name)]
-        for name in wanted:
+        for name in [member for w in wanted for member in finder.members(w)]:
             try:
                 finder.find(name)
             except FilmError as e:
@@ -226,7 +252,7 @@ def _check(script, finder):
                 told.add((source.number, source.file_line, message))
                 problems.append(source_problem(source, message))
     world, stage_problems = rehearse(script)
-    script.worth_checking = builtins_noted + world.noticed
+    script.worth_checking = builtins_noted + world.noticed + house_rules.broken(script, house_rules.load(script.path))
     problems += stage_problems
     if problems:
         raise ScriptErrors(sorted(problems, key=lambda p: p.line_number))
@@ -552,7 +578,8 @@ def _render(script, output_base, formats, say, placer, kind, part=None, plan=Fal
 
     def play(sound, opts, source, begin):
         """Add the sound something makes, from where it is. Returns how long it is."""
-        dry = _raw(audio.trim(finder.find(sound), opts.skip, opts.length), opts)
+        sound, louder = finder.pick(sound)
+        dry = _raw(audio.trim(finder.find(sound), opts.skip, opts.length), opts) * np.float32(louder)
         clip = _side(dry, opts, placer, source)
         placed.append(Placed(begin, clip, "sound", sound, scene, source, opts, dry if reverbs else None))
         return audio.seconds(clip)
@@ -619,11 +646,12 @@ def _render(script, output_base, formats, say, placer, kind, part=None, plan=Fal
         elif isinstance(event, Sound):
             opts = event.options
             source = _where(event, world)
-            clip = audio.trim(finder.find(event.name), opts.skip, opts.length)
+            name, louder = finder.pick(event.name)
+            clip = audio.trim(finder.find(name), opts.skip, opts.length)
             wanted = int((opts.length or 0) * SAMPLE_RATE)
             if opts.movement in effects.JOURNEYS and wanted > len(clip):
                 clip = audio.seamless_loop(clip, wanted)  # a short engine sound can make a long journey
-            dry = _raw(clip, opts)
+            dry = _raw(clip, opts) * np.float32(louder)
             clip = _side(dry, opts, placer, source)
             start = t + opts.delay
             if last_was_line and not opts.nowait:
@@ -631,9 +659,9 @@ def _render(script, output_base, formats, say, placer, kind, part=None, plan=Fal
             times = opts.times or 1
             every = opts.every if opts.every and opts.movement != "circling" else audio.seconds(clip)
             for i in range(times):
-                placed.append(Placed(start + i * every, clip, "sound", event.name, scene, source, opts, dry if reverbs else None))
+                placed.append(Placed(start + i * every, clip, "sound", name, scene, source, opts, dry if reverbs else None))
             ends = start + (times - 1) * every + audio.seconds(clip)
-            log.append(f"{_fmt_time(start)}  [sound: {event.name}" + (
+            log.append(f"{_fmt_time(start)}  [sound: {event.name}" + (f", {name}" if name != event.name else "") + (
                 f", {times} times, every {every:g} seconds, until {_fmt_time(ends)}]" if times > 1 else "]"))
             if not opts.nowait:
                 t = ends
@@ -654,8 +682,13 @@ def _render(script, output_base, formats, say, placer, kind, part=None, plan=Fal
             last_was_line = False
         elif isinstance(event, StartChannel):
             opts = event.options
+            if opts.crossfade:
+                opts = dataclasses.replace(opts, fade_in=opts.fade_in or opts.crossfade)
             if event.channel in running:
-                stop_channel(event.channel, t, max(opts.fade_in, 0.5))
+                if opts.crossfade:   # the old one goes on under the new one, and fades away
+                    stop_channel(event.channel, t + opts.delay + opts.crossfade, opts.crossfade)
+                else:
+                    stop_channel(event.channel, t, max(opts.fade_in, 0.5))
             clip = audio.trim(finder.find(event.name), opts.skip, opts.length)
             if opts.reverse:
                 clip = clip[::-1]
@@ -754,7 +787,9 @@ def _render(script, output_base, formats, say, placer, kind, part=None, plan=Fal
             targets = list(running) if event.target == "all" else [
                 key for key, item in running.items()
                 if event.target in (key, Path(item.name).stem.lower(), item.name.lower())]
-            if not targets:
+            cut = _stop_once(placed, event, t, finder)
+            log += [f"{_fmt_time(t)}  [{name} stops]" for name in cut]
+            if not targets and not cut:
                 log.append(f"{_fmt_time(t)}  [stop {event.target}: nothing was playing]")
             for key in targets:
                 stop_channel(key, t, event.fade_out)
@@ -773,7 +808,11 @@ def _render(script, output_base, formats, say, placer, kind, part=None, plan=Fal
     total = t + script.ending
     for key in list(running):
         stop_channel(key, total, max(DEFAULT_STOP_FADE, min(script.ending, 3.0)))
-    total = max([total] + [p.start + audio.seconds(p.audio) for p in placed])
+    for item in finished:
+        if item.options.end_after is not None:
+            _end_after_words(item, last_words[0], t, notes, log)
+    total = max([total] + [p.start + audio.seconds(p.audio) for p in placed]
+                + [item.end for item in finished if item.options.end_after is not None])
     if side_ends > t + script.ending:
         notes.append((t, "An action that was told not to wait is still going when the film ends."))
 
@@ -785,8 +824,9 @@ def _render(script, output_base, formats, say, placer, kind, part=None, plan=Fal
         end = min(total, until + PART_TAIL)
         placed = [p for p in placed if p.start < until and p.start + audio.seconds(p.audio) > begin]
         say(f"Making only {name}.")
+    twice = house_rules.load(script.path)
     if plan:
-        return _foreseen(placed, world, total, placer, wear_at, notes, moves, said, finished, scenes)
+        return _foreseen(placed, world, total, placer, wear_at, notes, moves, said, finished, scenes, twice)
     say("Mixing...")
     duck = _duck_envelope(speech_spans, int(np.ceil(total * SAMPLE_RATE)) + 1)
 
@@ -851,7 +891,7 @@ def _render(script, output_base, formats, say, placer, kind, part=None, plan=Fal
         notes += world.notes
     if laid is None:
         laid = placer.together(work)
-    notes += _timing_notes(placed, finished, moves, said)
+    notes += _timing_notes(placed, finished, moves, said, twice)
     n = int(np.ceil((end - begin) * SAMPLE_RATE)) + 1
     mix = np.zeros((n, 2), dtype=np.float32)
     for p in placed:
@@ -861,7 +901,7 @@ def _render(script, output_base, formats, say, placer, kind, part=None, plan=Fal
     for p in placed:
         if p.kind != "speech":
             _add(mix, p.audio, p.start - begin)
-    beds = []
+    beds, heard_beds = [], []
     for item, bed in zip(finished, laid):
         if bed is None:
             continue
@@ -872,7 +912,15 @@ def _render(script, output_base, formats, say, placer, kind, part=None, plan=Fal
                           "before its end."))
         beds.append((start, clip, item.name, "sound" if item.channel not in _CHANNEL_NAMES else item.channel, _ducked(item)))
         _add(mix, dipped, start - begin)
+        heard_beds.append((start, dipped, item.name))
 
+    if not part:
+        texts = {s.label: s.text for s in said}
+        answers = [p for p in placed if p.kind == "room"]
+        notes += mixcheck.covered_notes(
+            [(p.start, p.audio, p.label, texts.get(p.label, "")) for p in placed if p.kind == "speech"],
+            [(p.start, p.audio, p.label) for p in placed if p.kind in ("sound", "step")] + heard_beds,
+            mix, voices_only, [(p.start, p.audio) for p in answers if p.label in texts])
     scale = part and _gains(script.path) or loudness.film_gain(voices_only, mix)
     mix *= scale
     mix, held_down = loudness.limit(mix)
@@ -895,10 +943,65 @@ def _render(script, output_base, formats, say, placer, kind, part=None, plan=Fal
     return list(dict.fromkeys(written)), total
 
 
-def _timing_notes(placed, finished, moves, said):
+def _stop_once(placed, event, at, finder):
+    """Stop sounds that play once and are still going at a [stop]. Returns their names."""
+    names = {event.target, *(m.lower() for m in finder.members(event.target))}
+    stopped = []
+    for p in list(placed):
+        left = p.start + audio.seconds(p.audio) - at
+        if p.kind != "sound" or left <= 0 or (event.target != "all" and not names & {p.label.lower(), Path(p.label).stem.lower()}):
+            continue
+        if event.target == "all" and (left <= RINGS_OUT or p.start >= at):
+            continue
+        stopped.append(p.label)
+        keep = int((at - p.start) * SAMPLE_RATE)
+        if keep <= 0:
+            placed.remove(p)
+            continue
+        fade = min(DEFAULT_STOP_FADE if event.fade_out is None else event.fade_out, keep / SAMPLE_RATE)
+        p.audio = p.audio[:keep]
+        p.dry = None if p.dry is None else p.dry[:keep]
+        p.options = dataclasses.replace(p.options, fade_out=fade)
+        if p.source is None:   # one with a source is faded when it is put on the stage
+            p.audio = audio.fade(p.audio, 0.0, fade)
+    return list(dict.fromkeys(stopped))
+
+
+def _end_after_words(item, last_words, others_stop, notes, log):
+    """Choose where in a piece of music to begin, so that its own last notes come the wanted time after the last words."""
+    full = audio.seconds(item.audio)
+    levels = mixcheck._block_levels(item.audio)
+    full = min(full, (np.nonzero(levels > levels.max() - 50)[0][-1] + 1) / 20)   # leaving out silence at its end
+    needed = last_words + item.options.end_after - item.start
+    if item.end < last_words:
+        notes.append((item.end, f"The music {item.name} was told to end after the last words, but something stops it before them."))
+        return
+    if needed <= 0:
+        notes.append((item.start, f"The music {item.name} starts too late to end {item.options.end_after:g} seconds after the last words."))
+        needed = min(full, item.options.end_after or full)
+    if needed > full:
+        notes.append((item.start, f"The music {item.name} is only {full:.0f} seconds long, so it ends {needed - full:.0f} seconds sooner "
+                      "than you asked. Start it later, or choose a longer piece."))
+    skip = max(0.0, full - needed)
+    if skip:
+        around = np.arange(max(0, int((skip - QUIET_SPOT) * 20)), min(len(levels) - 6, int((skip + QUIET_SPOT) * 20)) + 1)
+        if len(around):
+            loud = [np.mean(10 ** (levels[i:i + 6] / 10)) for i in around]
+            skip = float(around[int(np.argmin(loud))]) / 20
+    item.audio = item.audio[int(skip * SAMPLE_RATE):int(full * SAMPLE_RATE)]
+    item.end, item.fade_out = item.start + audio.seconds(item.audio), 0.05
+    log.append(f"{_fmt_time(item.end)}  [{item.name} reaches its end, {item.end - last_words:.0f} seconds after the last words. "
+               f"It began {skip:.1f} seconds into the piece]")
+    if item.end > others_stop + 1:
+        notes.append((others_stop, f"The other sounds are over {item.end - others_stop:.0f} seconds before the music ends. "
+                      "Make the last pause longer if they should go on under it."))
+
+
+def _timing_notes(placed, finished, moves, said, twice):
     sounds = [timing.Heard(p.start, p.start + audio.seconds(p.audio), p.label, p.scene) for p in placed if p.kind == "sound"]
     loops = [timing.Heard(item.start, item.end, item.name, None) for item in finished if _gapped(item.options)]
-    return timing.walk_notes(moves) + timing.mention_notes(timing.runs(sounds, loops), said) + timing.count_notes(said, sounds)
+    return timing.walk_notes(moves) + timing.mention_notes(timing.runs(sounds, loops), said) + timing.count_notes(said, sounds) \
+        + house_rules.repeats(sounds, twice)
 
 
 def _stage_notes(world, total, placed, moves, said, scenes):
@@ -911,12 +1014,12 @@ def _stage_notes(world, total, placed, moves, said, scenes):
     return timing.carried_notes(made, moves) + timing.jump_notes(where, moves, said, cuts, [t for t, _, _ in scenes])
 
 
-def _foreseen(placed, world, total, placer, wear_at, notes, moves, said, finished, scenes):
+def _foreseen(placed, world, total, placer, wear_at, notes, moves, said, finished, scenes, twice):
     """What the Mix check would say about the walks, the timing and the loudness of each line and sound."""
     if world.here:
         world.finish(total + 1)
         notes = notes + _stage_notes(world, total, placed, moves, said, scenes)
-    notes = notes + _timing_notes(placed, finished, moves, said)
+    notes = notes + _timing_notes(placed, finished, moves, said, twice)
     levels = {"speech": [], "sound": []}
     for p in placed:
         if p.kind not in levels:

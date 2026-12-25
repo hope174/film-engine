@@ -132,12 +132,13 @@ MOVEMENTS = {
 # "rate -10%", "pitch +5hz", "pan -50", "angle 120", "distance 2",
 # and for walking: "from angle 40", "from distance 2.5", "steps 6", "pace 0.55"
 NUMBER_SETTINGS = re.compile(
-    r"^(fade in|fade out|from angle|from distance|delay|skip|length|volume|gain|rate|speed|pitch|pan|angle|distance|steps|pace|up|size|mph|every|times|after|cut in)\s*:?\s*"
+    r"^(fade in|fade out|from angle|from distance|delay|skip|length|volume|gain|rate|speed|pitch|pan|angle|distance|steps|pace|up|size|mph|every|times|after|cut in|crossfade)\s*:?\s*"
     r"([+-]?\d+(?:\.\d+)?)\s*(%|hz|db|s|sec|secs|second|seconds)?$"
 )
 
 AUDIO_CHANNELS = {"music": "music", "ambience": "ambience", "ambient": "ambience",
                   "background": "background", "atmosphere": "ambience"}
+END_AFTER = re.compile(r"^ends?\s+(\d+(?:\.\d+)?)\s*(?:s|sec|secs|second|seconds)?\s+after\s+(?:the\s+)?last\s+words?$")
 AT = re.compile(r"^(?:at|beside|next to)\s+(?:the\s+)?(.+)$")
 SOUND_WORDS = {"sound", "sfx", "effect sound", "sound effect", "play"}
 SETTINGS = {"title", "gap", "ending", "format", "cast", "scene", "note", "notes", "author", "by", "3d sound", "ears", "reverb"}
@@ -172,6 +173,8 @@ class Options:
     fade_out: float | None = None
     delay: float = 0.0
     after: float | None = None   # a line: seconds of quiet between the words before it and its own; below 0 cuts in
+    crossfade: float | None = None   # new ambience, background or music: seconds it plays along with the old, which fades away
+    end_after: float | None = None   # music: how long after the last words of the film it reaches its own end
     skip: float = 0.0
     length: float | None = None
     feeling: str | None = None
@@ -292,6 +295,8 @@ def _apply_number(opts, match):
         opts.after = max(0.0, value)
     elif name == "cut in":
         opts.after = -max(0.0, value)
+    elif name == "crossfade":
+        opts.crossfade = max(0.1, value)
     elif name == "skip":
         opts.skip = value
     elif name == "length":
@@ -314,6 +319,10 @@ def parse_options(text, spoken=False):
         if match:
             opts.times = max(1, min(500, int(match.group(1))))
             continue
+        match = END_AFTER.match(piece)
+        if match:
+            opts.end_after = float(match.group(1))
+            continue
         if _apply_word(opts, piece):
             continue
         # Allow several plain words in one piece, such as "slow whisper".
@@ -328,13 +337,15 @@ def parse_options(text, spoken=False):
             opts.at = match.group(1)
             continue
         raise OptionError(_unknown_word_message(piece))
+    if spoken and (opts.crossfade or opts.end_after is not None):
+        raise OptionError('"crossfade" and "end 12 after last words" are not for a line someone says.')
     if opts.after is not None and not spoken:
         raise OptionError('"after" and "cut in" are only for a line someone says, like  Mara (after 0.3): Yes.')
     return opts
 
 
 def _unknown_word_message(piece):
-    setting = re.match(r"^(fade in|fade out|from angle|from distance|delay|skip|length|volume|gain|rate|speed|pitch|pan|angle|distance|steps|pace|up|size|mph|every|times|after|cut in)\b", piece)
+    setting = re.match(r"^(fade in|fade out|from angle|from distance|delay|skip|length|volume|gain|rate|speed|pitch|pan|angle|distance|steps|pace|up|size|mph|every|times|after|cut in|crossfade)\b", piece)
     if setting:
         return f'"{piece}" needs a number written in digits, like  {setting.group(1)} 2'
     words = difflib.get_close_matches(piece, all_option_words(), n=6, cutoff=0.6)
@@ -448,6 +459,7 @@ class Script:
     reverb: float = 1.0        # how much of every place's reverb is used
     worth_checking: list = field(default_factory=list)   # [(line number, words)], odd things the check noticed
     avoid: dict = field(default_factory=dict)     # what not to use -> what to use instead, or ""
+    groups: dict = field(default_factory=dict)    # recordings that take turns: name -> [(sound, volume or None)]
 
 
 CAST_LINE = re.compile(r"^([^:=\[\]()]{1,40}?)\s*=\s*(.+)$")
@@ -525,6 +537,8 @@ def parse_script(path):
                     event = _only_describes(event, source)
                 if isinstance(event, Cue) and event.action == "avoid":
                     script.avoid[event.name.lower()] = event.words.get("use", "")
+                elif isinstance(event, Cue) and event.action == "group":
+                    script.groups[event.name.lower()] = event.words["members"]
                 else:
                     script.events.append(event)
                 last_line = None
@@ -586,10 +600,10 @@ def source_problem(source, message, lines=None):
 def _only_describes(event, source):
     """A shared file sets things up. It can't make anything happen except inside its actions."""
     if isinstance(event, Cue) and event.action in ("place", "walls", "object", "area", "spot", "door", "emitter", "item", "feet", "avoid",
-                                                  "reverb"):
+                                                  "reverb", "group"):
         event.defining = True
         return event
-    raise OptionError("A shared file can only describe things: the cast, places, walls, objects, spots, doors, emitters, items, feet, reverb, "
+    raise OptionError("A shared file can only describe things: the cast, places, walls, objects, spots, doors, emitters, items, feet, reverb, groups, "
                       "values, avoid and actions. Put this inside an  [action: ...]  or in the script.")
 
 
@@ -613,6 +627,7 @@ def _check_avoided(script, event, source, problem):
             used.append(event.words.get("with", ""))
         if event.action == "feet":
             used.append(event.words.get("set", ""))
+    used = [member for name in used for member in [name] + [m for m, _ in script.groups.get(name.lower(), [])]]
     options = getattr(event, "options", None)
     used += options.words if options else []
     if isinstance(event, Line):
@@ -757,6 +772,14 @@ def _parse_bracket(inner, number):
     if not name:
         raise OptionError(f"Put the name of a sound after  {kind}:")
     options = parse_options(parts[1]) if len(parts) > 1 else Options()
+    if options.end_after is not None:
+        if AUDIO_CHANNELS.get(kind) != "music":
+            raise OptionError("Only music can end after the last words, like  [music: name, end 12 after last words]")
+        if options.skip or options.length or options.loop or options.reverse:
+            raise OptionError("Music that ends after the last words works out for itself where to start, so leave out skip, length, loop and reverse.")
+        options.once = True
+    if options.crossfade and kind not in AUDIO_CHANNELS:
+        raise OptionError("Only ambience, background and music can crossfade, like  [ambience: rain, crossfade 4]")
 
     if kind in ("walk", "walking", "steps", "footsteps"):
         if options.loop:
@@ -778,9 +801,10 @@ def _parse_bracket(inner, number):
 
 # ---------------------------------------------------------------- the stage
 
-CUE = re.compile(r"^(place|walls|object|area|pose|face|spot|door|emitter|item|feet|put|move|start|listener|follow|open|close|avoid|reverb|ears)\b\s*:?\s*(.*)$",
+CUE = re.compile(r"^(place|walls|object|area|pose|face|spot|door|emitter|item|feet|put|move|start|listener|follow|open|close|avoid|reverb|ears|group)\b\s*:?\s*(.*)$",
                  re.IGNORECASE)
 CLAUSE = re.compile(r"^(to|at|from|near|sound|floor|opens|closes|with|use|lift|set down|give|sip|pour|like|holds)\s+(?:the\s+)?(.+)$", re.IGNORECASE)
+GROUP_MEMBER = re.compile(r"^(.+?)(?:\s+volume\s+(\d+(?:\.\d+)?)\s*%?)?$", re.IGNORECASE)
 # Which named parts each cue takes.
 CUE_WORDS = {
     "place": {"from", "near", "floor"}, "spot": set(), "door": {"to", "opens", "closes"},
@@ -843,6 +867,7 @@ CUE_EXAMPLES = {
     "listener": "[listener: at sink]", "follow": "[follow: Mara] or [follow: Mara, closely]", "open": "[open: front door]",
     "close": "[close: front door]", "avoid": "[avoid: door-slam, use door-close]",
     "reverb": "[reverb: hallway, amount 30, decay 0.7, brightness 50, size 5]", "ears": "[ears: studio]",
+    "group": "[group: mugs, mug-down-1, mug-down-2 volume 60]",
 }
 
 
@@ -901,6 +926,12 @@ def _parse_cue(action, rest, number):
         return Cue(action, _known_head(rest), Options(), number)
     if action == "reverb":
         return _parse_reverb(parts, number)
+    if action == "group":
+        members = [GROUP_MEMBER.match(part) for part in parts[1:] if part]
+        if len(members) < 2:
+            raise OptionError(f"Give the group a name and at least two sounds, like  {example}")
+        return Cue(action, name, Options(), number, {"members": [
+            (m.group(1), float(m.group(2)) / 100 if m.group(2) else None) for m in members]})
     if action in ("place", "object", "area", "spot", "door", "emitter", "item") and (re.search(r"[{}=:()]|\band\b", name, re.IGNORECASE)):
         raise OptionError(f'"{name}" can\'t be used as a name. Leave out the word "and" and any symbols.')
     if action == "feet":

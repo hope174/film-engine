@@ -136,6 +136,12 @@ Each beep starts every 1.5 seconds, with quiet between, until the stop line:
 
 
 
+So that the same recording isn't heard again and again, give several of them one name. They take turns:
+    [group: mugs, mug-down-1, mug-down-2, mug-down-3 volume 60]
+    [sound: mugs]
+One without a volume is made as loud as the first.
+
+
 WALKING
 
 A walk lays out a whole set of footsteps with one line, from one place to another:
@@ -458,6 +464,17 @@ instead, so that only real sound files are ever used, write:
     [avoid: built-in sounds]
 Without it, the check lists each built-in sound it would play under things worth checking.
 
+To check every film against the same rules, make a file called  Rules to check.txt  in the film notes folder, inside
+films. One beside a script is for that film alone. Whatever goes against it is listed under things worth checking:
+    Never say: gosh, darn*
+    Never play: door-slam*, *creak*
+    Never use: echo, whisper
+    Never cast: Narrator
+    Always cast: Mara = Jenny, soft
+    Not twice within 20 seconds: mug-down*, cloth*
+A star means any ending or beginning. Never use is for styles and effects. The last one is for recordings that should
+take turns. Lines starting with # are notes.
+
 
 MUSIC AND BACKGROUND SOUNDS
 
@@ -479,6 +496,16 @@ To stop them:
     [stop music]
     [stop ambience, fade out 4]
     [stop all]
+
+Stop also ends a sound that plays once. After stop all, one with less than 3 seconds left finishes by itself.
+
+When one place gives way to another, crossfade lets the old background play on under the new one as it fades away:
+    [ambience: rain, crossfade 4]
+
+To have music reach its own last notes some time after the last words of the film, say when:
+    [music: calm-piano, end 12 after last words, fade in 3]
+The engine works out where in the piece to begin, and picks a quiet spot, so it can be a second or so out. Make the last
+pause long enough for the other sounds to go on under it.
 
 To make a sound repeat like music, add loop. Stop it using its name:
     [sound: clock, loop]

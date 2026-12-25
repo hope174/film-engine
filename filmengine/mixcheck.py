@@ -19,6 +19,11 @@ BED_TOO_LOUD = -6.0      # ambience, background, music under the voices
 SCENE_DIFFERENCE = 3.0   # voices in one scene compared with the whole film
 SILENCE_LEVEL = -65.0    # dB below full scale, in the finished film
 SILENCE_SECONDS = 1.5
+# Whether words can be made out, much as the Speech Intelligibility Index works it out: how far the voice stands above
+# everything else in each band, weighted by how much that band matters for understanding words.
+BANDS = ((180, 355, 0.06), (355, 710, 0.17), (710, 1400, 0.24), (1400, 2800, 0.26), (2800, 5600, 0.21), (5600, 11000, 0.06))
+CLEAR_ENOUGH = 0.4       # 1 is perfectly clear, and 0 can't be made out at all
+COVERED_SECONDS = 0.35   # about one word
 HELD_DOWN = 6.0           # dB the limiter may take off before the report mentions it
 
 
@@ -54,6 +59,77 @@ def _held_moments(gain):
         return []
     groups = np.split(hard, np.nonzero(np.diff(hard) > 1000)[0] + 1)
     return [(group[gain[group].argmin()] / 1000, -20 * np.log10(gain[group].min())) for group in groups]
+
+
+def _band_powers(clip):
+    """Power in each of BANDS, for 100 ms windows every 50 ms: (windows, bands, ears)."""
+    size = 2 * BLOCK
+    if len(clip) < size:
+        clip = np.pad(clip, ((0, size - len(clip)), (0, 0)))
+    starts = np.arange(0, len(clip) - size + 1, BLOCK)
+    windows = clip[starts[:, None] + np.arange(size)] * np.hanning(size)[None, :, None]
+    power = np.abs(np.fft.rfft(windows, axis=1)) ** 2
+    pitch = np.fft.rfftfreq(size, 1 / SAMPLE_RATE)
+    return np.stack([power[:, (pitch >= low) & (pitch < high)].sum(axis=1) for low, high, _ in BANDS], axis=1)
+
+
+def clearness(voice, others):
+    """(how clear the voice is, whether it is speaking) for every 50 ms. Both clips are the same length."""
+    def smooth(power):   # over about a syllable
+        return np.apply_along_axis(lambda x: np.convolve(np.pad(x, 2, mode="edge"), np.ones(5) / 5, mode="valid"), 0, power)
+
+    spoken, noise = _band_powers(voice), _band_powers(others)
+    loud = spoken.sum(axis=(1, 2))
+    speaking = loud > np.percentile(loud, 95) / 100   # within 20 dB of its loudest
+    above = 10 * np.log10((smooth(spoken) + 1e-9) / (smooth(noise) + 1e-9)).max(axis=2)   # the better ear
+    share = np.clip((above + 15) / 30, 0, 1)
+    weights = np.array([weight for _, _, weight in BANDS])
+    return share @ (weights / weights.sum()), speaking
+
+
+def _slice(clip, start, begin, n):
+    """n samples of a clip that starts at start, from the time begin on, with silence where it isn't playing."""
+    out = np.zeros((n, 2), dtype=np.float32)
+    offset = int(round((begin - start) * SAMPLE_RATE))
+    piece = clip[max(0, offset):max(0, offset + n)]
+    at = max(0, -offset)
+    out[at:at + len(piece)] = piece[:max(0, n - at)]
+    return out
+
+
+def covered_notes(speech, others, mix, voices, own_rooms):
+    """Lines with words that something else covers, as (time, words). speech: (start, clip, label, text). others:
+    (start, clip, label) of everything that may cover them, as heard. mix and voices are the film before it is turned up, with
+    and without the rest. own_rooms: (start, clip) of the reverb of the voices, which covers nothing."""
+    notes = []
+    for start, clip, label, text in speech:
+        i, n = int(round(start * SAMPLE_RATE)), len(clip)
+        if n < 2 * BLOCK:
+            continue
+        rest = _slice(mix, 0.0, i / SAMPLE_RATE, n) - _slice(voices, 0.0, i / SAMPLE_RATE, n)
+        for room_start, room in own_rooms:
+            if room_start < start + n / SAMPLE_RATE and room_start + len(room) / SAMPLE_RATE > start:
+                rest -= _slice(room, room_start, i / SAMPLE_RATE, n)
+        clear, speaking = clearness(clip, rest)
+        at = np.nonzero(speaking & (clear < CLEAR_ENOUGH))[0]
+        if not len(at):
+            continue
+        groups = [g for g in np.split(at, np.nonzero(np.diff(at) > 4)[0] + 1) if len(g) * 0.05 >= COVERED_SECONDS]
+        if not groups:
+            continue
+        first, seconds = start + groups[0][0] * 0.05, sum(len(g) for g in groups) * 0.05
+        power = {}
+        for group in groups:
+            begin, length = start + group[0] * 0.05, (group[-1] - group[0] + 2) * BLOCK
+            for other_start, other, name in others:
+                if other_start < begin + length / SAMPLE_RATE and other_start + len(other) / SAMPLE_RATE > begin:
+                    piece = _band_powers(_slice(other, other_start, begin, length)).max(axis=2).sum(axis=0)
+                    power[name] = power.get(name, 0.0) + float(piece @ [weight for _, _, weight in BANDS])
+        loudest = sorted(power, key=power.get, reverse=True)
+        cause = " and ".join(name for name in loudest[:2] if power[name] > power[loudest[0]] / 4) or "something else"
+        notes.append((first, f"{label} is hard to make out for {seconds:.1f} seconds, under {cause}."
+                      + (f' The line is "{text}"' if text else "")))
+    return notes
 
 
 def loudness_notes(speech, sounds, voice):

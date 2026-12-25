@@ -117,6 +117,12 @@ Effects are in `effects.py` (`EFFECTS` maps script words to functions; `position
 distance and movement). Speaking styles and synonyms are tables at the top of `script.py`.
 Built-in procedural sounds are in `builtin_sounds.py`.
 
+`mixcheck.covered_notes` finds words that something covers: `clearness` compares each line with everything else in the mix, in six
+bands weighted as in the Speech Intelligibility Index, every 50 ms. Below `CLEAR_ENOUGH` for about a word, the line is listed. This
+needs the finished mix, so only a whole-film make does it, not `check`.
+`rules.py` reads private rules from `Rules to check.txt`. `[group:]` is kept in `Script.groups`, and `SoundFinder.pick` takes the turns.
+`_end_after_words` chooses where music told to `end 12 after last words` begins, once the film is laid out.
+
 ### Heads and reverb
 
 `Ears.wear(head)` switches the HRTF by resetting the loopback device, and each head is calibrated once. `average` is
